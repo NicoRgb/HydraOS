@@ -175,7 +175,7 @@ int register_partition_table(partition_table_t *pt)
 
     if (partition_tables_size >= partition_tables_capacity)
     {
-        partition_tables = krealloc(partition_tables, partition_tables_capacity, partition_tables_capacity + sizeof(partition_table_t *) * PARTITION_TABLES_CAPACITY_INCREASE);
+        partition_tables = krealloc(partition_tables, partition_tables_capacity + sizeof(partition_table_t *) * PARTITION_TABLES_CAPACITY_INCREASE);
         partition_tables_capacity += PARTITION_TABLES_CAPACITY_INCREASE;
     }
 

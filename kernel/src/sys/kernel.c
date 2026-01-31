@@ -257,7 +257,7 @@ void early_init(uint32_t multiboot_signature, uint64_t multiboot_information_str
         PANIC("failed to switch pml4");
     }
 
-    if (IS_ERROR(kmm_init(kernel_pml4, 0xFFFF800000200000, 32 * PAGE_SIZE, 16)))
+    if (IS_ERROR(allocator_init()))
     {
         PANIC("failed to initialize kernel heap");
     }

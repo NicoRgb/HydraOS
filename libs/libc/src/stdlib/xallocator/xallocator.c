@@ -99,9 +99,14 @@ void allocator_init(void)
 
 void *allocate_memory(size_t size)
 {
-    if (size == 0 || size > LARGE_ALLOCATION_MAX)
+    if (size > LARGE_ALLOCATION_MAX)
     {
         return NULL;
+    }
+
+    if (size == 0)
+    {
+        size = BUDDY_ALLOCATOR_MIN_ALLOCATION;
     }
 
     if (size >= LARGE_ALLOCATION_THRESHOLD)

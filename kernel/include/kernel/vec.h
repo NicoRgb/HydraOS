@@ -7,9 +7,10 @@
 
 #include <kernel/status.h>
 
-void *kmalloc(size_t size);
-void kfree(void *ptr);
-void *krealloc(void *ptr, size_t old_size, size_t new_size);
+int allocator_init(void);
+void *kmalloc(size_t s);
+void kfree(void *p);
+void *krealloc(void *p, size_t s);
 
 #define CVECTOR NULL
 
@@ -48,7 +49,6 @@ typedef struct
         {                                                                                                                                \
             _vec_metadata->capacity += _VEC_CAPACITY_INCREASAE;                                                                          \
             vec_ptr = krealloc(vec_ptr - sizeof(vector_metadata_t *),                                                                    \
-                               sizeof((vec_ptr)[0]) * (_vec_metadata->capacity - _VEC_CAPACITY_INCREASAE) + sizeof(vector_metadata_t *), \
                                sizeof((vec_ptr)[0]) * _vec_metadata->capacity + sizeof(vector_metadata_t *));                            \
             _vec_metadata = _vec_get_metadata(vec_ptr);                                                                                  \
         }                                                                                                                                \
