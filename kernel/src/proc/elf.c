@@ -58,6 +58,8 @@ uint64_t elf_entry(elf_file_t *file)
 
 elf_file_t *elf_load(const char *path)
 {
+    LOG_INFO("loading elf: %s", path);
+
     elf_file_t *res = kmalloc(sizeof(elf_file_t));
     if (!res)
     {

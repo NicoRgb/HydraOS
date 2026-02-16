@@ -10,8 +10,23 @@
  - files and directories can't be created with long filenames
 */
 
-static void read_fat_device(virtual_blockdev_t *device, size_t lba, size_t size, uint8_t *buf)
-{
+#define FAT_DEBUG 0
+
+#if FAT_DEBUG
+#define FAT_LOG(fmt, ...) LOG_INFO("[FAT][DBG] " fmt, ##__VA_ARGS__)
+#else
+#define FAT_LOG(fmt, ...) do {} while (0)
+#endif
+
+static void read_fat_device(virtual_blockdev_t *device,
+                            size_t lba,
+                            size_t size,
+                            uint8_t *buf)
+{    if (!device || !device->bdev || !buf)
+    {
+        LOG_WARNING("[FAT][ERR] invalid arguments");
+        while (1);
+    }
     size_t current_lba = lba + device->lba_offset;
     size_t remaining_sectors = size;
 
@@ -19,11 +34,18 @@ static void read_fat_device(virtual_blockdev_t *device, size_t lba, size_t size,
     {
         if ((current_lba + 1) > device->bdev->num_blocks)
         {
+            LOG_WARNING("[FAT][ERR] out-of-bounds read: "
+                        "current_lba=%zu num_blocks=%zu",
+                        current_lba, device->bdev->num_blocks);
             while (1);
         }
 
-        if (device_read_block(current_lba, buf, device->bdev) < 0)
+        int rc = device_read_block(current_lba, buf, device->bdev);
+        if (rc < 0)
         {
+            LOG_WARNING("[FAT][ERR] device_read_block failed: "
+                        "lba=%zu rc=%d",
+                        current_lba, rc);
             while (1);
         }
 
@@ -493,6 +515,9 @@ static void write_fat_entry(uint32_t cluster_num, uint32_t value, boot_sector_t 
 
 static directory_entry_t *find_entry_by_name(const char *name, uint32_t directory_cluster_num, boot_sector_t *boot_sector, virtual_blockdev_t *dev)
 {
+    FAT_LOG("scan dir cluster=%u for name='%s'",
+        directory_cluster_num, name);
+
     uint32_t current_cluster = directory_cluster_num;
     uint8_t *cluster_buf = kmalloc(boot_sector->bpb.sectors_per_cluster * boot_sector->bpb.bytes_per_sector);
 
@@ -504,6 +529,8 @@ static directory_entry_t *find_entry_by_name(const char *name, uint32_t director
         {
             if (direntries[i].name[0] == 0x00)
             {
+                FAT_LOG("end-of-directory marker reached");
+
                 kfree(cluster_buf);
                 return NULL;
             }
@@ -542,14 +569,20 @@ static directory_entry_t *find_entry_by_name(const char *name, uint32_t director
                 }
 
                 filename[long_filename_size] = '\0';
+
+                FAT_LOG("LFN entry -> '%s'", filename);
             }
             else
             {
                 fat32_nameext_to_name(direntries[i].nameext, filename);
+                FAT_LOG("8.3 entry raw='%11.11s' decoded='%s'",
+                        direntries[i].nameext, filename);
             }
 
             if (strncmp(filename, name, 11) == 0)
             {
+                FAT_LOG("MATCH '%s'", filename);
+
                 directory_entry_t *res = kmalloc(sizeof(directory_entry_t));
                 memcpy(res, &direntries[i], sizeof(directory_entry_t));
                 kfree(cluster_buf);
@@ -712,31 +745,50 @@ static directory_entry_t *find_entry_by_index(size_t index, uint32_t directory_c
     return NULL;
 }
 
-static directory_entry_t *direntry_from_path(const char *path, boot_sector_t *boot_sector, virtual_blockdev_t *dev)
+static directory_entry_t *direntry_from_path(const char *path,
+                                             boot_sector_t *boot_sector,
+                                             virtual_blockdev_t *dev)
 {
+    FAT_LOG("resolve path='%s'", path);
+
     directory_entry_t *direntry = (directory_entry_t *)1;
 
     char *path_cpy = strdup(path);
     char *pch = strtok(path_cpy, "/");
 
     size_t current_cluster = boot_sector->bpb.root_cluster;
+    FAT_LOG("start at root cluster=%u", current_cluster);
+
     while (pch != NULL)
     {
-        direntry = find_entry_by_name(pch, current_cluster, boot_sector, dev);
+        FAT_LOG("looking for component='%s' in cluster=%u",
+                pch, current_cluster);
+
+        direntry = find_entry_by_name(pch, current_cluster,
+                                      boot_sector, dev);
+
         if (!direntry)
         {
+            FAT_LOG("component '%s' NOT FOUND", pch);
             kfree(path_cpy);
             return NULL;
         }
-        current_cluster = (((uint32_t)direntry->first_cluster_hi) << 16) | ((uint32_t)direntry->first_cluster_low);
+
+        uint32_t next =
+            (((uint32_t)direntry->first_cluster_hi) << 16) |
+            ((uint32_t)direntry->first_cluster_low);
+
+        FAT_LOG("found '%s' -> cluster=%u attr=0x%02x",
+                pch, next, direntry->attr);
+
+        current_cluster = next;
+
         pch = strtok(NULL, "/");
         if (pch != NULL)
-        {
             kfree(direntry);
-        }
     }
-    kfree(path_cpy);
 
+    kfree(path_cpy);
     return direntry;
 }
 
@@ -859,7 +911,7 @@ static int modify_direntry(const char *path, directory_entry_t *new_direntry, bo
     {
         return -RES_EUNKNOWN;
     }
-    
+
     int status = modify_direntry_in_directory(path_end, first_cluster_from_direntry(direntry, boot_sector), new_direntry, boot_sector, dev);
     if (status < 0)
     {
@@ -979,71 +1031,92 @@ int new_direntry_in_cluster(const char *dir_path, directory_entry_t *new_direntr
 
 int read_fat32(const char *path, boot_sector_t *boot_sector, virtual_blockdev_t *dev, size_t offset, size_t size, uint8_t *buffer)
 {
+    FAT_LOG("READ path='%s' offset=%zu size=%zu", path, offset, size);
     directory_entry_t *direntry = direntry_from_path(path, boot_sector, dev);
-    if (direntry == NULL || (uintptr_t)direntry == 1)
+
+    if (!direntry || (uintptr_t)direntry == 1)
     {
+        FAT_LOG("READ FAIL: direntry_from_path returned NULL");
         return -RES_EUNKNOWN;
     }
-    if ((direntry->attr & ATTR_DIRECTORY) == ATTR_DIRECTORY)
+
+    FAT_LOG("READ direntry attr=0x%02x size=%u first_hi=0x%04x first_lo=0x%04x",
+            direntry->attr,
+            direntry->file_size,
+            direntry->first_cluster_hi,
+            direntry->first_cluster_low);
+
+    if (direntry->attr & ATTR_DIRECTORY)
     {
         kfree(direntry);
         return -RES_EUNKNOWN;
     }
+
+    if (offset >= direntry->file_size)
+    {
+        kfree(direntry);
+        return 0;
+    }
+
+    if (offset + size > direntry->file_size)
+        size = direntry->file_size - offset;
 
     direntry->last_access_date = get_fat32_date();
-    if (modify_direntry(path, direntry, boot_sector, dev) < 0)
-    {
-        kfree(direntry);
-        return -RES_EUNKNOWN;
-    }
+    modify_direntry(path, direntry, boot_sector, dev);
+
+    uint32_t current_cluster =
+        ((uint32_t)direntry->first_cluster_hi << 16) |
+         (uint32_t)direntry->first_cluster_low;
+
     kfree(direntry);
 
-    uint32_t current_cluster = first_cluster_from_path(path, boot_sector, dev);
-    if (current_cluster == (uint32_t)-1)
-    {
-        return -RES_EUNKNOWN;
-    }
+    uint32_t bytes_per_cluster =
+        boot_sector->bpb.sectors_per_cluster *
+        boot_sector->bpb.bytes_per_sector;
 
-    uint32_t bytes_per_cluster = boot_sector->bpb.sectors_per_cluster * boot_sector->bpb.bytes_per_sector;
     uint8_t *cluster_buf = kmalloc(bytes_per_cluster);
+    if (!cluster_buf)
+        return -RES_EUNKNOWN;
 
-    uint32_t current_cluster_num = 0;
-    size_t buffer_index = 0;
+    size_t cluster_index  = offset / bytes_per_cluster;
+    size_t cluster_offset = offset % bytes_per_cluster;
 
-    while (current_cluster < 0x0FFFFFF8)
+    for (size_t i = 0; i < cluster_index; i++)
     {
-        uint32_t byte_offset = current_cluster_num * bytes_per_cluster;
-        if (offset >= byte_offset && offset < (byte_offset + bytes_per_cluster))
-        {
-            read_cluster(current_cluster, cluster_buf, boot_sector, dev);
-            uint32_t cluster_offset = offset - byte_offset;
-            size_t cpy_size = (size > (bytes_per_cluster - cluster_offset)) ? (bytes_per_cluster - cluster_offset) : size;
+        current_cluster =
+            read_fat_entry(current_cluster, boot_sector, dev);
 
-            memcpy((void *)((uintptr_t)buffer + buffer_index), (void *)((uintptr_t)cluster_buf + cluster_offset), cpy_size);
-            buffer_index += cpy_size;
-
-            if (buffer_index == size)
-            {
-                kfree(cluster_buf);
-                return 0;
-            }
-        }
-        else if (offset < byte_offset && (offset + size) >= (byte_offset + bytes_per_cluster))
+        if (current_cluster >= 0x0FFFFFF8)
         {
-            read_cluster(current_cluster, cluster_buf, boot_sector, dev);
-            memcpy((void *)((uintptr_t)buffer + buffer_index), (void *)((uintptr_t)cluster_buf), bytes_per_cluster);
-            buffer_index += bytes_per_cluster;
-        }
-        else if ((offset + size) >= byte_offset && (offset + size) < (byte_offset + bytes_per_cluster))
-        {
-            read_cluster(current_cluster, cluster_buf, boot_sector, dev);
-            memcpy((void *)((uintptr_t)buffer + buffer_index), cluster_buf, size - buffer_index);
             kfree(cluster_buf);
             return 0;
         }
+    }
+
+    size_t remaining = size;
+    size_t buffer_index = 0;
+
+    while (remaining && current_cluster < 0x0FFFFFF8)
+    {
+        read_cluster(current_cluster,
+                     cluster_buf,
+                     boot_sector,
+                     dev);
+
+        size_t cpy = bytes_per_cluster - cluster_offset;
+
+        if (cpy > remaining)
+            cpy = remaining;
+
+        memcpy(buffer + buffer_index,
+               cluster_buf + cluster_offset,
+               cpy);
+
+        buffer_index += cpy;
+        remaining -= cpy;
+        cluster_offset = 0;
 
         current_cluster = read_fat_entry(current_cluster, boot_sector, dev);
-        current_cluster_num++;
     }
 
     kfree(cluster_buf);
@@ -1382,7 +1455,7 @@ int create_fat32(const char *path, uint32_t mask, uint32_t flags, boot_sector_t 
     {
         return -RES_EUNKNOWN;
     }
-    
+
     new_direntry.attr = attr;
     new_direntry.reserved = 0;
     new_direntry.creation_time_tenth = get_fat32_time_tenth();
@@ -1466,7 +1539,7 @@ int delete_fat32(const char *path, boot_sector_t *boot_sector, virtual_blockdev_
     }
 
     kfree(filename);
-    
+
     return 0;
 }
 
@@ -1497,7 +1570,7 @@ stream_t *fat32_open(const char *path, uint8_t action, mount_node_t *mount)
             return NULL;
         }
     }
-    
+
     file_info_t info;
     if (!stat_fat32(&info, path, (boot_sector_t *)mount->fs_data, mount->vbdev))
     {
@@ -1566,7 +1639,7 @@ int fat32_readdir(stream_t *stream, int index, char *path)
 
     strncpy(path, stream->node->local_path, MAX_PATH);
     size_t len = strlen(path);
-    strncpy((char *)((uintptr_t)path + len), filename, MAX_PATH-len);
+    strncpy((char *)((uintptr_t)path + len), filename, MAX_PATH - len);
 
     return 0;
 }

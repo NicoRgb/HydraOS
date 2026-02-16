@@ -86,6 +86,8 @@ typedef struct
     uint8_t blockdev_type;
     char model[BLOCKDEV_MODEL_MAX_LEN];
     bool available;
+
+    uint32_t checksum;
 } device_t;
 
 typedef struct device_ops

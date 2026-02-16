@@ -564,7 +564,9 @@ void *krealloc(void *p, size_t s)
     }
 
     void *res = kmalloc(s);
-    memcpy(res, p, ptr_get_size(res));
+    size_t old = ptr_get_size(p);
+    size_t min = old < s ? old : s;
+    memcpy(res, p, min);
     kfree(p);
     return res;
 }
