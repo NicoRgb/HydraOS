@@ -18,9 +18,9 @@ void initialize_standard_library(int argc, char **argv, int envc, char **envp)
     (void)argc;
     (void)argv;
 
-    _stdin = 0;
-    _stdout = 1;
-    _stderr = 2;
+    _stdin = 1;
+    _stdout = 2;
+    _stderr = 3;
 
     environment_args = CVECTOR;
 

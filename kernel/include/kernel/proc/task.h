@@ -63,6 +63,8 @@ typedef struct _process
     char **envars;
     uint16_t num_envars;
 
+    char working_directory[MAX_PATH];
+
     uint64_t pid;
     
     struct _process *next;
@@ -83,9 +85,9 @@ int process_set_stderr(process_t *proc, stream_t *stderr);
 
 int setup_initial_stack(process_t *proc);
 void *process_allocate_page(process_t *proc);
-size_t process_insert_stream(process_t *proc, stream_t *stream);
-size_t process_insert_file(process_t *proc, const char *path, uint8_t open_action);
-void process_remove_stream(process_t *proc, size_t index);
+int64_t process_insert_stream(process_t *proc, stream_t *stream);
+int64_t process_insert_file(process_t *proc, const char *path, uint8_t open_action);
+int process_remove_stream(process_t *proc, size_t index);
 
 int process_register(process_t *proc);
 int process_unregister(process_t *proc);

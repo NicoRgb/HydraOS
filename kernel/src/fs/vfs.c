@@ -548,6 +548,65 @@ stream_t *vfs_open(const char *path, uint8_t action)
     return stream;
 }
 
+static int vfs_append_normalized_components(const char *path, char *resolved, size_t capacity)
+{
+    const char *cursor = path;
+    while (*cursor)
+    {
+        while (*cursor == '/') cursor++;
+        if (!*cursor) break;
+        const char *start = cursor;
+        while (*cursor && *cursor != '/') cursor++;
+        size_t length = (size_t)(cursor - start);
+
+        if (length == 1 && start[0] == '.') continue;
+        if (length == 2 && start[0] == '.' && start[1] == '.')
+        {
+            size_t used = strlen(resolved);
+            while (used > 1 && resolved[used - 1] != '/') used--;
+            if (used > 1) used--;
+            resolved[used] = '\0';
+            continue;
+        }
+
+        size_t used = strlen(resolved);
+        size_t separator = used > 1 ? 1 : 0;
+        if (used + separator + 1 > MAX_PATH || length > MAX_PATH - used - separator - 1 ||
+            used + separator + length + 1 > capacity)
+            return -RES_OVERFLOW;
+        if (separator) resolved[used++] = '/';
+        memcpy(resolved + used, start, length);
+        resolved[used + length] = '\0';
+    }
+    return RES_SUCCESS;
+}
+
+int vfs_resolve_path(const char *working_directory, const char *path, char *resolved, size_t capacity)
+{
+    if (!working_directory || !path || !resolved || capacity < 2 || !*path ||
+        working_directory[0] != '/' || strlen(working_directory) >= MAX_PATH || strlen(path) >= MAX_PATH)
+        return -RES_INVARG;
+
+    resolved[0] = '/';
+    resolved[1] = '\0';
+    if (path[0] != '/' && vfs_append_normalized_components(working_directory, resolved, capacity) < 0)
+        return -RES_OVERFLOW;
+    int status = vfs_append_normalized_components(path, resolved, capacity);
+    if (status < 0) return status;
+    return RES_SUCCESS;
+}
+
+int vfs_is_directory(const char *absolute_path)
+{
+    if (!absolute_path || absolute_path[0] != '/') return -RES_INVARG;
+    stream_t *stream = vfs_open(absolute_path, OPEN_ACTION_READ);
+    if (!stream) return -RES_UNAVAILABLE;
+    int is_directory = stream->type == STREAM_TYPE_FILE && stream->node &&
+                       (stream->node->flags & FS_DIRECTORY) != 0;
+    stream_free(stream);
+    return is_directory ? RES_SUCCESS : -RES_INVARG;
+}
+
 int vfs_close(stream_t *stream)
 {
     if (!stream || !stream->mount)
@@ -642,7 +701,7 @@ int vfs_delete(stream_t *stream)
 
 int vfs_seek(stream_t *stream, size_t n, uint8_t type)
 {
-    if (!stream || stream->type != STREAM_TYPE_FILE)
+    if (!stream || stream->type != STREAM_TYPE_FILE || !stream->node)
     {
         return -RES_INVARG;
     }
@@ -653,10 +712,12 @@ int vfs_seek(stream_t *stream, size_t n, uint8_t type)
     }
     else if (type == SEEK_TYPE_ADD)
     {
+        if (n > SIZE_MAX - stream->node->offset) return -RES_OVERFLOW;
         stream->node->offset += n;
     }
     else if (type == SEEK_TYPE_END)
     {
+        if (n > stream->node->filesize) return -RES_INVARG;
         stream->node->offset = stream->node->filesize - n;
     }
     else

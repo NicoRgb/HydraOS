@@ -27,6 +27,7 @@ typedef struct page_table
 int pml4_map(page_table_t *pml4, void *virt, void *phys, uint64_t flags);
 int pml4_map_range(page_table_t *pml4, void *virt, void *phys, size_t num, uint64_t flags);
 uint64_t pml4_get_phys(page_table_t *pml4, void *virt, bool user);
+bool pml4_user_access(page_table_t *pml4, void *virt, bool write);
 void pml4_destroy(page_table_t *pml4);
 
 // WARNING: pml4 needs to be a physical address

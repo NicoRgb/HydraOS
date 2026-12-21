@@ -23,8 +23,8 @@ extern uint64_t _stderr;
 #define SEEK_CUR 1
 #define SEEK_END 2
 
-void fseek(FILE *f, size_t n, int a);
-size_t ftell(FILE *f);
+int fseek(FILE *f, size_t n, int a);
+int64_t ftell(FILE *f);
 
 FILE *fopen(const char *s, const char *a);
 int fclose(FILE *f);

@@ -91,6 +91,8 @@ int vfs_mount_filesystem(filesystem_t *fs, const char *path);
 #define SEEK_TYPE_END 2
 
 stream_t *vfs_open(const char *path, uint8_t action);
+int vfs_resolve_path(const char *working_directory, const char *path, char *resolved, size_t capacity);
+int vfs_is_directory(const char *absolute_path);
 int vfs_close(stream_t *stream);
 int vfs_read(stream_t *stream, size_t size, uint8_t *buf);
 int vfs_write(stream_t *stream, size_t size, const uint8_t *buf);

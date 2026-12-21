@@ -4,6 +4,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <ctype.h>
+#include <unistd.h>
 
 #define LINE_ALLOCATION_SIZE 256
 #define TOKEN_BUFFER_SIZE 8
@@ -199,13 +200,13 @@ int shell_launch(char **args)
             .num_args = num_args,
             .envars = NULL,
             .num_envars = 0,
-            .stdin_idx = (uint64_t)stdin,
+            .stdin_idx = (uint64_t)stdin - 1,
             .stdout_idx = (uint64_t)fd,
-            .stderr_idx = (uint64_t)stderr,
+            .stderr_idx = (uint64_t)stderr - 1,
         };
-        syscall_exec(path, &create_info);
+        int64_t exec_status = syscall_exec(path, &create_info);
 
-        fputs("failed to execute process\n", stdout);
+        printf("failed to execute process (error %i)\n", (int)exec_status);
         free(path);
         syscall_exit(1);
     }
@@ -215,7 +216,7 @@ int shell_launch(char **args)
     char c = 0;
     do
     {
-        c = fgetc((FILE *)fd);
+        c = fgetc((FILE *)(uintptr_t)(fd + 1));
         if (c == 0)
         {
             continue;
@@ -225,11 +226,11 @@ int shell_launch(char **args)
     }
     while (syscall_ping(pid) == pid || c != 0);
 
-    c = fgetc((FILE *)fd);
+    c = fgetc((FILE *)(uintptr_t)(fd + 1));
     while (c != 0)
     {
         fputc(c, stdout);
-        c = fgetc((FILE *)fd);
+        c = fgetc((FILE *)(uintptr_t)(fd + 1));
     }
 
     syscall_close((uint64_t)fd);
@@ -251,6 +252,26 @@ int shell_execute(char **args)
     else if (strcmp(args[0], "help") == 0)
     {
         return shell_help(args);
+    }
+    else if (strcmp(args[0], "cd") == 0)
+    {
+        if (!args[1] || chdir(args[1]) < 0)
+        {
+            fputs("cd: unable to change directory\n", stderr);
+            return 1;
+        }
+        return 0;
+    }
+    else if (strcmp(args[0], "pwd") == 0)
+    {
+        char cwd[128];
+        if (!getcwd(cwd, sizeof(cwd)))
+        {
+            fputs("pwd: unable to get current directory\n", stderr);
+            return 1;
+        }
+        printf("%s\n", cwd);
+        return 0;
     }
 
     return shell_launch(args);

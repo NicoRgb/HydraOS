@@ -185,6 +185,28 @@ uint64_t pml4_get_phys(page_table_t *pml4, void *virt, bool user)
     return phys_addr;
 }
 
+bool pml4_user_access(page_table_t *pml4, void *virt, bool write)
+{
+    if (!pml4 || !virt) return false;
+    uint64_t address = (uint64_t)virt;
+    uint16_t pml4_index = (address >> 39) & 0x1FF;
+    uint16_t pdpt_index = (address >> 30) & 0x1FF;
+    uint16_t pd_index = (address >> 21) & 0x1FF;
+    uint16_t pt_index = (address >> 12) & 0x1FF;
+    uint64_t entry = pml4->entries[pml4_index];
+    if ((entry & (PAGE_PRESENT | PAGE_USER)) != (PAGE_PRESENT | PAGE_USER) || (write && !(entry & PAGE_WRITABLE))) return false;
+    page_table_t *pdpt = (page_table_t *)(entry & ~0xFFF);
+    entry = pdpt->entries[pdpt_index];
+    if ((entry & (PAGE_PRESENT | PAGE_USER)) != (PAGE_PRESENT | PAGE_USER) || (write && !(entry & PAGE_WRITABLE))) return false;
+    page_table_t *pd = (page_table_t *)(entry & ~0xFFF);
+    entry = pd->entries[pd_index];
+    if ((entry & (PAGE_PRESENT | PAGE_USER)) != (PAGE_PRESENT | PAGE_USER) || (write && !(entry & PAGE_WRITABLE))) return false;
+    page_table_t *pt = (page_table_t *)(entry & ~0xFFF);
+    entry = pt->entries[pt_index];
+    if ((entry & (PAGE_PRESENT | PAGE_USER)) != (PAGE_PRESENT | PAGE_USER)) return false;
+    return !write || (entry & PAGE_WRITABLE) != 0;
+}
+
 int pml4_switch(page_table_t *pml4)
 {
     if (!pml4)

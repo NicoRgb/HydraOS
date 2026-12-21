@@ -19,9 +19,9 @@ int64_t start_shell(void)
             .num_args = 0,
             .envars = &envp,
             .num_envars = 1,
-            .stdin_idx = (uint64_t)stdin,
-            .stdout_idx = (uint64_t)stdout,
-            .stderr_idx = (uint64_t)stderr,
+            .stdin_idx = (uint64_t)stdin - 1,
+            .stdout_idx = (uint64_t)stdout - 1,
+            .stderr_idx = (uint64_t)stderr - 1,
         };
         syscall_exec("/bin/shell", &create_info);
 

@@ -20,6 +20,10 @@ void *memset_new(void *dest, register int val, register size_t len)
 static uint64_t current_pid = 0;
 process_t *process_create(const char *path)
 {
+    if (!path || !*path || strlen(path) >= MAX_PATH)
+    {
+        return NULL;
+    }
     process_t *proc = kmalloc(sizeof(process_t));
     if (!proc)
     {
@@ -27,6 +31,8 @@ process_t *process_create(const char *path)
     }
 
     memset_new(proc, 0, sizeof(process_t));
+
+    strcpy(proc->working_directory, "/");
 
     proc->elf = elf_load(path);
     if (!proc->elf)
@@ -38,7 +44,7 @@ process_t *process_create(const char *path)
     memset(&proc->task.state, 0, sizeof(task_state_t));
     proc->task.state.rip = elf_entry(proc->elf);
 
-    strncpy(proc->path, path, MAX_PATH);
+    strcpy(proc->path, path);
     proc->pml4 = pmm_alloc();
     if (!proc->pml4)
     {
@@ -114,6 +120,8 @@ process_t *process_clone(process_t *_proc)
 
     memset(proc, 0, sizeof(process_t));
     proc->num_heap_pages = _proc->num_heap_pages;
+
+    memcpy(proc->working_directory, _proc->working_directory, MAX_PATH);
 
     proc->elf = elf_load(_proc->path);
     if (!proc->elf)
@@ -226,6 +234,7 @@ process_t *process_clone(process_t *_proc)
 
 int process_set_args(process_t *proc, char **args, uint16_t num_args)
 {
+    if (!proc || (num_args && !args) || proc->arguments) return -RES_INVARG;
     proc->num_arguments = num_args;
     proc->arguments = args;
 
@@ -234,6 +243,7 @@ int process_set_args(process_t *proc, char **args, uint16_t num_args)
 
 int process_set_envars(process_t *proc, char **envars, uint16_t num_envars)
 {
+    if (!proc || (num_envars && !envars) || proc->envars) return -RES_INVARG;
     proc->num_envars = num_envars;
     proc->envars = envars;
 
@@ -403,11 +413,11 @@ void *process_allocate_page(process_t *proc)
     return virt;
 }
 
-size_t process_insert_stream(process_t *proc, stream_t *stream)
+int64_t process_insert_stream(process_t *proc, stream_t *stream)
 {
-    if (!stream)
+    if (!proc || !stream)
     {
-        return 0;
+        return -RES_INVARG;
     }
 
     for (size_t i = 0; i < PROCESS_MAX_STREAMS; i++)
@@ -419,11 +429,15 @@ size_t process_insert_stream(process_t *proc, stream_t *stream)
         }
     }
 
-    return 0;
+    return -RES_OVERFLOW;
 }
 
-size_t process_insert_file(process_t *proc, const char *path, uint8_t open_action)
+int64_t process_insert_file(process_t *proc, const char *path, uint8_t open_action)
 {
+    if (!proc || !path)
+    {
+        return -RES_INVARG;
+    }
     for (size_t i = 0; i < PROCESS_MAX_STREAMS; i++)
     {
         if (proc->streams[i] == NULL)
@@ -431,23 +445,24 @@ size_t process_insert_file(process_t *proc, const char *path, uint8_t open_actio
             proc->streams[i] = vfs_open(path, open_action);
             if (!proc->streams[i])
             {
-                return 0;
+                return -RES_UNAVAILABLE;
             }
             return i;
         }
     }
 
-    return 0;
+    return -RES_OVERFLOW;
 }
 
-void process_remove_stream(process_t *proc, size_t index)
+int process_remove_stream(process_t *proc, size_t index)
 {
-    if (!proc || index >= PROCESS_MAX_STREAMS)
+    if (!proc || index >= PROCESS_MAX_STREAMS || !proc->streams[index])
     {
-        return;
+        return -RES_INVARG;
     }
     stream_free(proc->streams[index]);
     proc->streams[index] = NULL;
+    return RES_SUCCESS;
 }
 
 void process_free(process_t *proc)
@@ -523,6 +538,7 @@ process_t *current_proc = NULL;
 
 int process_register(process_t *proc)
 {
+    if (!proc) return -RES_INVARG;
     proc->next = NULL;
     if (!proc_head)
     {

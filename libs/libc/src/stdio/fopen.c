@@ -1,7 +1,7 @@
 #include <stdio.h>
 #include <stdint.h>
 
-uint64_t syscall_open(const uint8_t *path, uint8_t open_actions);
+int64_t syscall_open(const uint8_t *path, uint8_t open_actions);
 
 #define OPEN_ACTION_READ 0
 #define OPEN_ACTION_WRITE 1
@@ -10,7 +10,7 @@ uint64_t syscall_open(const uint8_t *path, uint8_t open_actions);
 
 FILE *fopen(const char *s, const char *a)
 {
-    if (a == NULL)
+    if (s == NULL || a == NULL || *a == '\0')
     {
         return NULL;
     }
@@ -30,7 +30,12 @@ FILE *fopen(const char *s, const char *a)
     case 'c':
         open_actions = OPEN_ACTION_CREATE;
         break;
+    default:
+        return NULL;
     }
 
-    return (FILE *)syscall_open((const uint8_t *)s, open_actions);
+    int64_t fd = syscall_open((const uint8_t *)s, open_actions);
+    if (fd < 0) return NULL;
+    /* FILE * is an opaque encoded descriptor; zero must remain NULL. */
+    return (FILE *)(uintptr_t)(fd + 1);
 }
