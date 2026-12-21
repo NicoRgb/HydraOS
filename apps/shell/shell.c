@@ -5,14 +5,16 @@
 #include <stdlib.h>
 #include <ctype.h>
 #include <unistd.h>
+#include "lexer.h"
+#include "parser.h"
+#include <ansi.h>
 
 #define LINE_ALLOCATION_SIZE 256
-#define TOKEN_BUFFER_SIZE 8
 #define TOKEN_DELIM " \t\r\n\a"
 
 int shell_help(char **args)
 {
-    fputs("Hydra Shell v1.0\n", stdout);
+    fputs("Hydra Shell: builtins are cd, pwd, help, and exit\n", stdout);
     return 0;
 }
 
@@ -29,11 +31,12 @@ char *shell_getline(char *line)
     uint8_t size = 0;
     while (size < 49)
     {
-        char ascii = fgetc(stdin);
-        if (ascii == 0)
+        int input = fgetc(stdin);
+        if (input < 0 || input == 0)
         {
             continue;
         }
+        char ascii = (char)input;
 
         if (ascii == '\b' || ascii == 0x7F)
         {
@@ -46,12 +49,13 @@ char *shell_getline(char *line)
             continue;
         }
 
-        fputc(ascii, stdout);
-
-        if (ascii == '\n')
+        if (ascii == '\r' || ascii == '\n')
         {
+            fputc('\n', stdout);
             break;
         }
+
+        fputc(ascii, stdout);
 
         line[size++] = ascii;
     }
@@ -59,41 +63,6 @@ char *shell_getline(char *line)
     line[size] = 0;
 
     return line;
-}
-
-char **split_line(char *line)
-{
-    int bufsize = TOKEN_BUFFER_SIZE;
-    int pos = 0;
-
-    char **tokens = malloc(bufsize * sizeof(char *));
-    if (tokens == NULL)
-    {
-        fputs("allocation failure", stdout);
-        syscall_exit(1);
-    }
-
-    char *token = strtok(line, TOKEN_DELIM);
-    while (token != NULL)
-    {
-        tokens[pos++] = token;
-
-        if (pos >= bufsize)
-        {
-            bufsize += TOKEN_BUFFER_SIZE;
-            tokens = realloc(tokens, bufsize * sizeof(char *));
-            if (tokens == NULL)
-            {
-                fputs("allocation failure", stdout);
-                syscall_exit(1);
-            }
-        }
-
-        token = strtok(NULL, TOKEN_DELIM);
-    }
-
-    tokens[pos] = NULL;
-    return tokens;
 }
 
 static bool is_full_path(const char *str)
@@ -121,6 +90,7 @@ static char *strdup(const char *str)
 
 int shell_launch(char **args)
 {
+    if (!args || !args[0] || !args[0][0]) return 0;
     char *path = NULL;
     if (is_full_path(args[0]) && file_exists(args[0]))
     {
@@ -131,30 +101,37 @@ int shell_launch(char **args)
         const char *path_env = getenv("PATH");
         if (!path_env)
         {
-            printf("PATH variable not set\n");
+            fprintf(stderr, "shell: PATH variable is not set\n");
             return 1;
         }
 
         char *path_copy = strdup(path_env);
         if (!path_copy)
         {
-            printf("allocation failure");
+            fputs("shell: allocation failure\n", stderr);
             return 1;
         }
 
-        char *dir = strtok(path_copy, ":");
-        while (dir != NULL)
+        char *dir = path_copy;
+        while (*dir)
         {
-            if (!is_full_path(dir))
+            char *end = strchr(dir, ':');
+            size_t dir_length = end ? (size_t)(end - dir) : strlen(dir);
+            if (dir_length == 0)
             {
-                dir = strtok(NULL, ":");
+                dir = end ? end + 1 : dir + dir_length;
                 continue;
             }
 
-            char *p = malloc(strlen(dir) + strlen(args[0]) + 2);
-            strcpy(p, dir);
-            p = strcat(p, "/");
-            p = strcat(p, args[0]);
+            size_t command_length = strlen(args[0]);
+            char *p = malloc(dir_length + command_length + 2);
+            if (!p) break;
+            memcpy(p, dir, dir_length);
+            p[dir_length] = '\0';
+            if (!is_full_path(p)) { free(p); dir = end ? end + 1 : dir + dir_length; continue; }
+            if (dir_length > 1 && p[dir_length - 1] == '/') p[dir_length - 1] = '\0';
+            strcat(p, "/");
+            strcat(p, args[0]);
             
             if (file_exists(p))
             {
@@ -164,7 +141,8 @@ int shell_launch(char **args)
 
             free(p);
 
-            dir = strtok(NULL, ":");
+            if (!end) break;
+            dir = end + 1;
         }
 
         free(path_copy);
@@ -172,20 +150,21 @@ int shell_launch(char **args)
 
     if (!path)
     {
-        printf("%s: command not found\n", args[0]);
+        const char *path_env = getenv("PATH");
+        fprintf(stderr, "shell: command '%s' not found (PATH=%s)\n", args[0], path_env ? path_env : "<unset>");
         return 1;
     }
 
     int fd = syscall_pipe();
     if (fd < 0)
     {
-        fputs("failed to pipe\n", stdout);
+        fputs("shell: failed to create output pipe\n", stderr);
     }
 
     int64_t pid = syscall_fork();
     if (pid < 0)
     {
-        fputs("failed to fork process\n", stdout);
+        fputs("shell: failed to fork process\n", stderr);
         free(path);
         syscall_exit(1);
     }
@@ -238,9 +217,31 @@ int shell_launch(char **args)
     return pid;
 }
 
-int shell_execute(char **args)
+static char *expand_variables(const char *text)
 {
-    if (args[0] == NULL)
+    char *result = malloc(256);
+    if (!result) return NULL;
+    size_t used = 0;
+    while (*text && used < 254)
+    {
+        if (*text != '$') { result[used++] = *text++; continue; }
+        text++;
+        bool braced = *text == '{';
+        if (braced) text++;
+        char name[64]; size_t n = 0;
+        while ((*text == '_' || (*text >= '0' && *text <= '9') || (*text >= 'a' && *text <= 'z') || (*text >= 'A' && *text <= 'Z')) && n + 1 < sizeof(name)) name[n++] = *text++;
+        name[n] = 0;
+        if (braced && *text == '}') text++;
+        const char *value = getenv(name);
+        if (value) while (*value && used < 254) result[used++] = *value++;
+    }
+    result[used] = 0;
+    return result;
+}
+
+static int shell_execute(char **args)
+{
+    if (args[0] == NULL || args[0][0] == '\0')
     {
         return 0;
     }
@@ -277,6 +278,57 @@ int shell_execute(char **args)
     return shell_launch(args);
 }
 
+static int interpret_program(const char *source)
+{
+    token_list_t tokens;
+    lexer_error_t lex_error;
+    if (lexer_tokenize(source, &tokens, &lex_error) < 0)
+    {
+        fprintf(stderr, "lexer error at %i:%i: %s\n", (int)lex_error.line, (int)lex_error.column, lex_error.message);
+        return 2;
+    }
+    parse_error_t parse_error;
+    ast_node_t *program = parser_parse(&tokens, &parse_error);
+    if (!program)
+    {
+        fprintf(stderr, "syntax error at %i:%i: %s\n", (int)parse_error.line, (int)parse_error.column, parse_error.message);
+        lexer_tokens_free(&tokens);
+        return 2;
+    }
+
+    int status = 0;
+    for (size_t s = 0; s < program->count; s++)
+    {
+        ast_node_t *statement = program->children[s];
+        if (!statement->count) continue;
+        ast_node_t *pipeline = statement->children[0];
+        if (!pipeline->count) continue;
+        ast_node_t *command = pipeline->children[0];
+        size_t argc = 0;
+        for (size_t i = 0; i < command->count; i++) if (command->children[i]->type == AST_ARGUMENT) argc++;
+        char **args = malloc((argc + 1) * sizeof(char *));
+        if (!args) { status = 1; break; }
+        memset(args, 0, (argc + 1) * sizeof(char *));
+        size_t arg = 0;
+        for (size_t i = 0; i < command->count; i++)
+        {
+            ast_node_t *child = command->children[i];
+            if (child->type != AST_ARGUMENT) continue;
+            char *raw = lexer_token_text(child->token);
+            args[arg++] = raw ? expand_variables(raw) : NULL;
+            free(raw);
+            if (!args[arg - 1]) { status = 1; break; }
+        }
+        if (!status) status = shell_execute(args);
+        for (size_t i = 0; i < arg; i++) free(args[i]);
+        free(args);
+        if (status && statement->op == TOKEN_AND) break;
+    }
+    parser_free(program);
+    lexer_tokens_free(&tokens);
+    return status;
+}
+
 void shell_loop(void)
 {
     shell_getline(line);
@@ -285,25 +337,18 @@ void shell_loop(void)
         return;
     }
 
-    char **args = split_line(line);
-    if (!args)
-    {
-        return;
-    }
-
-    if (shell_execute(args) != 0)
-    {
-        return;
-    }
+    (void)interpret_program(line);
 }
 
 int main(void)
 {
-    printf("PATH='%s'\n", getenv("PATH"));
-
     while (1)
     {
-        printf("> ");
+        char cwd[128];
+        if (getcwd(cwd, sizeof(cwd)))
+            printf("hydra:%s$ ", cwd);
+        else
+            printf("hydra:?$ ");
         shell_loop();
     }
     return 0;

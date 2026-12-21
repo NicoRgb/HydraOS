@@ -1,0 +1,80 @@
+// ===============================
+//          SHELL GRAMMAR
+// ===============================
+
+program         = { statement }, EOF ;
+
+statement       = pipeline, { ( "&&" | "||" | ";" ), pipeline } ;
+
+pipeline        = command, { "|", command } ;
+
+command         = { redirection }, command_name,
+                  { argument | redirection } ;
+
+command_name    = word ;
+
+argument        = word ;
+
+// ===============================
+//          REDIRECTION
+// ===============================
+
+redirection     = input_redirect
+                | output_redirect
+                | append_redirect ;
+
+input_redirect  = "<", word ;
+output_redirect = ">", word ;
+append_redirect = ">>", word ;
+
+// ===============================
+//             WORDS
+// ===============================
+
+word            = { word_part } ;
+
+word_part       = literal
+                | single_quoted
+                | double_quoted
+                | variable ;
+
+literal         = character, { character } ;
+
+single_quoted   = "'", { single_quote_char }, "'" ;
+
+double_quoted   = '"', { double_quote_part }, '"' ;
+
+double_quote_part
+                = character
+                | variable
+                | escape_sequence ;
+
+variable        = "$", identifier
+                | "${", identifier, "}" ;
+
+identifier      = ( letter | "_" ),
+                  { letter | digit | "_" } ;
+
+// ===============================
+//          ESCAPING
+// ===============================
+
+escape_sequence = "\", character ;
+
+// ===============================
+//           COMMENTS
+// ===============================
+
+comment         = "#", { any_character } ;
+
+// ===============================
+//          CHARACTERS
+// ===============================
+
+character       = ? any character except whitespace,
+                    quotes, pipe, redirection and separators ? ;
+
+single_quote_char = ? any character except "'" ? ;
+
+letter          = "a"…"z" | "A"…"Z" ;
+digit           = "0"…"9" ;
