@@ -241,9 +241,10 @@ void early_init(uint32_t multiboot_signature, uint64_t multiboot_information_str
         PANIC("failed to initialize segmentation");
     }
 
-    if (IS_ERROR(pmm_init(boot_info.memory_map, boot_info.num_mmap_entries, boot_info.total_memory)))
+    KRES status = pmm_init(boot_info.memory_map, boot_info.num_mmap_entries, boot_info.total_memory);
+    if (IS_ERROR(status))
     {
-        PANIC("failed to initialize page allocation");
+        PANIC_STATUS("failed to initialize page allocation", status);
     }
 
     for (uintptr_t i = (uintptr_t)&__kernel_start; i < (uintptr_t)&__kernel_end; i += PAGE_SIZE)
@@ -271,24 +272,28 @@ void early_init(uint32_t multiboot_signature, uint64_t multiboot_information_str
         PANIC("failed to switch pml4");
     }
 
-    if (IS_ERROR(allocator_init()))
+    status = allocator_init();
+    if (IS_ERROR(status))
     {
-        PANIC("failed to initialize kernel heap");
+        PANIC_STATUS("failed to initialize kernel heap", status);
     }
 
-    if (IS_ERROR(pci_init()))
+    status = pci_init();
+    if (IS_ERROR(status))
     {
-        PANIC("failed to initialize pci");
+        PANIC_STATUS("failed to initialize pci", status);
     }
 
-    if (IS_ERROR(interrupts_init()))
+    status = interrupts_init();
+    if (IS_ERROR(status))
     {
-        PANIC("failed to initialize interrupts");
+        PANIC_STATUS("failed to initialize interrupts", status);
     }
 
-    if (IS_ERROR(pit_init(100)))
+    status = pit_init(100);
+    if (IS_ERROR(status))
     {
-        PANIC("failed to initialize pit");
+        PANIC_STATUS("failed to initialize pit", status);
     }
     
     enable_interrupts();
@@ -391,6 +396,7 @@ void kmain()
     {
         PANIC("failed to register process");
     }
+    PANIC("failed to launch '/bin/sysinit'");
 
     scheduler_init();
 

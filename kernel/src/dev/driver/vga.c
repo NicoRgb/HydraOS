@@ -37,11 +37,14 @@ static void vga_newline(uint8_t color)
 
 static void vga_backspace(void)
 {
-    if (col <= 0)
+    if (col == 0)
     {
-        // TODO: shift upwards
+        if (row == 0)
+        {
+            return;
+        }
         row--;
-        col = NUM_COLS-1;
+        col = NUM_COLS - 1;
         return;
     }
 
@@ -80,7 +83,7 @@ int vga_write(char c, chardev_color_t fg, chardev_color_t bg, device_t *dev)
         return 0;
     }
 
-    if (col > NUM_COLS)
+    if (col >= NUM_COLS)
     {
         vga_newline(color);
     }
