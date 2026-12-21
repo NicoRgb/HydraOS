@@ -1,67 +1,77 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
-set -e
+set -Eeuo pipefail
 
-DIR="`dirname "${BASH_SOURCE[0]}"`"
-cd "$DIR" || exit
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+REPO_DIR="$(cd -- "$SCRIPT_DIR/.." && pwd)"
+BUILD_DIR="${HYDRA_BUILD_DIR:-$REPO_DIR/build}"
+if [[ "$BUILD_DIR" != /* ]]; then
+    BUILD_DIR="$REPO_DIR/$BUILD_DIR"
+fi
+case "$BUILD_DIR" in
+    /|"$REPO_DIR"|"$HOME")
+        printf 'error: refusing unsafe build directory: %s\n' "$BUILD_DIR" >&2
+        exit 2
+        ;;
+esac
+STAGE_DIR="$BUILD_DIR/root"
 
-# rm -rf /tmp/hydra_root | true
+# The cross compiler is commonly installed under $HOME/opt/cross by the
+# optional user-local toolchain scripts. No system-wide install is needed.
+if [[ -d "$HOME/opt/cross/bin" ]]; then
+    PATH="$HOME/opt/cross/bin:$PATH"
+    export PATH
+fi
 
-mkdir -p /tmp/hydra_root/
-mkdir -p /tmp/hydra_root/boot/grub
-mkdir -p /tmp/hydra_root/bin
-mkdir -p /tmp/hydra_root/lib
-mkdir -p /tmp/hydra_root/mod
-mkdir -p /tmp/hydra_root/include
-mkdir -p /tmp/hydra_root/resources
-
-cp -r ../kernel/include/* /tmp/hydra_root/include/
-
-for dir in ../modules/*/; do
-    if [ -d "$dir" ]; then
-        pushd $dir
-            module=$(basename "$dir")
-            echo "Compiling $module"
-            make build/${module}_module.a ROOT=/tmp/hydra_root/
-            cp build/${module}_module.a /tmp/hydra_root/mod/${module}_module.a
-        popd
+for tool in python3 make x86_64-elf-gcc x86_64-elf-ld nasm grub-file grub-mkrescue xorriso; do
+    if ! command -v "$tool" >/dev/null 2>&1; then
+        printf 'error: required build tool not found: %s\n' "$tool" >&2
+        printf 'hint: run bash scripts/setup.sh to check the build dependencies\n' >&2
+        exit 1
     fi
 done
 
-pushd ../kernel
-    echo "Compiling Kernel"
-    make build/kernel.elf ROOT=/tmp/hydra_root/
-    cp build/kernel.elf /tmp/hydra_root/boot/hydrakernel
-popd
+mkdir -p "$BUILD_DIR"
+rm -rf -- "$STAGE_DIR"
+mkdir -p "$STAGE_DIR"/{boot/grub,bin,lib,mod,include,resources}
 
-for dir in ../libs/*/; do
-    if [ -d "$dir" ]; then
-        pushd $dir
-            lib=$(basename "$dir")
-            echo "Compiling $lib"
-            make build/$lib.a
-            cp build/$lib.a /tmp/hydra_root/lib/$lib.a
-            cp -r include/* /tmp/hydra_root/include
-        popd
+cp -a "$REPO_DIR/kernel/include/." "$STAGE_DIR/include/"
+
+for module_dir in "$REPO_DIR"/modules/*; do
+    [[ -d "$module_dir" ]] || continue
+    module="$(basename -- "$module_dir")"
+    printf '==> Building module %s\n' "$module"
+    make -C "$module_dir" "build/${module}_module.a" "ROOT=$STAGE_DIR"
+    cp "$module_dir/build/${module}_module.a" "$STAGE_DIR/mod/${module}_module.a"
+done
+
+printf '==> Building kernel\n'
+make -C "$REPO_DIR/kernel" build/kernel.elf "ROOT=$STAGE_DIR"
+cp "$REPO_DIR/kernel/build/kernel.elf" "$STAGE_DIR/boot/hydrakernel"
+
+for lib_dir in "$REPO_DIR"/libs/*; do
+    [[ -d "$lib_dir" ]] || continue
+    lib="$(basename -- "$lib_dir")"
+    printf '==> Building library %s\n' "$lib"
+    make -C "$lib_dir" "build/${lib}.a"
+    cp "$lib_dir/build/${lib}.a" "$STAGE_DIR/lib/${lib}.a"
+    if [[ -d "$lib_dir/include" ]]; then
+        cp -a "$lib_dir/include/." "$STAGE_DIR/include/"
     fi
 done
 
-for dir in ../apps/*/; do
-    if [ -d "$dir" ]; then
-        pushd $dir
-            app=$(basename "$dir")
-            echo "Compiling $app"
-            make build/$app ROOT=/tmp/hydra_root/
-            cp build/$app /tmp/hydra_root/bin/$app
-
-            if [ -d "resources" ]; then
-                cp -r resources/* /tmp/hydra_root/resources
-            fi
-        popd
+for app_dir in "$REPO_DIR"/apps/*; do
+    [[ -d "$app_dir" ]] || continue
+    app="$(basename -- "$app_dir")"
+    printf '==> Building app %s\n' "$app"
+    make -C "$app_dir" "build/${app}" "ROOT=$STAGE_DIR"
+    cp "$app_dir/build/${app}" "$STAGE_DIR/bin/${app}"
+    if [[ -d "$app_dir/resources" ]]; then
+        cp -a "$app_dir/resources/." "$STAGE_DIR/resources/"
     fi
 done
 
-cat > /tmp/hydra_root/boot/grub/grub.cfg << EOF
+cat > "$STAGE_DIR/boot/grub/grub.cfg" <<'EOF'
 set timeout=0
 set default=0
 
@@ -71,27 +81,8 @@ menuentry "HydraOS" {
 }
 EOF
 
-dd if=/dev/zero of=../hydraos.img bs=1M count=1024
-fdisk ../hydraos.img << EOF
-o
-n
-p
-1
-
-
-a
-w
-EOF
-
-sudo losetup /dev/loop0 ../hydraos.img
-sudo losetup /dev/loop1 ../hydraos.img -o 1048576
-
-sudo mkdosfs -F32 -f 2 /dev/loop1
-sudo mount /dev/loop1 /mnt
-sudo cp -rf /tmp/hydra_root/* /mnt | true
-
-sudo grub-install --target=i386-pc --root-directory=/mnt --no-floppy --modules="normal part_msdos multiboot2" /dev/loop0
-
-sudo umount /mnt
-sudo losetup -d /dev/loop0
-sudo losetup -d /dev/loop1
+python3 "$SCRIPT_DIR/make_fat32.py" "$STAGE_DIR" "$BUILD_DIR/hydraos-fat32.img"
+ISO_PATH="$BUILD_DIR/hydraos.iso"
+printf '==> Creating bootable ISO: %s\n' "$ISO_PATH"
+grub-mkrescue -o "$ISO_PATH" "$STAGE_DIR"
+printf 'Build complete. Run with: bash scripts/run.sh --no-build\n'

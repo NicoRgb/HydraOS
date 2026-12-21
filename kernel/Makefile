@@ -5,15 +5,15 @@ KOBJS+=$(patsubst src/%.asm, build/%.asm.o, $(wildcard $(shell find src -name '*
 
 ARCH:=x86_64
 
-LIBGCC:=$(shell dirname `find /home/ubuntu/opt/cross/ -name "libgcc.a"`)
-
-CFLAGS:=-Wall -Wextra -std=c99 -nostdlib -ffreestanding -O0 -g -fstack-protector -fno-omit-frame-pointer
-ASFLAGS:=
-LDFLAGS:=-n -m elf_$(ARCH) --no-dynamic-linker -nostdlib -z max-page-size=0x1000 --build-id=none -static -L$(LIBGCC) -lgcc
-
 CC:=$(ARCH)-elf-gcc
 AS:=nasm
 LD:=$(ARCH)-elf-ld
+
+LIBGCC:=$(shell $(CC) -print-file-name=libgcc.a)
+
+CFLAGS:=-Wall -Wextra -std=c99 -nostdlib -ffreestanding -O0 -g -fstack-protector -fno-omit-frame-pointer
+ASFLAGS:=
+LDFLAGS:=-n -m elf_$(ARCH) --no-dynamic-linker -nostdlib -z max-page-size=0x1000 --build-id=none -static -L$(dir $(LIBGCC)) -lgcc
 
 CRTBEGIN_OBJ:=$(shell $(CC) $(CFLAGS) -print-file-name=crtbegin.o)
 CRTEND_OBJ:=$(shell $(CC) $(CFLAGS) -print-file-name=crtend.o)

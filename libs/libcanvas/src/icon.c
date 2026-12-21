@@ -30,6 +30,8 @@ void syscall_exit(unsigned int result);
 
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
+#include <limits.h>
 
 #include <canvas/canvas.h>
 
@@ -48,26 +50,48 @@ canvas_icon_t load_png_from_file(const char *path)
     long size = ftell(f);
     fseek(f, 0, SEEK_SET);
 
-    uint8_t *buffer = (uint8_t *)malloc(size);
+    if (size <= 0 || size > INT_MAX)
+    {
+        fclose(f);
+        return result;
+    }
+
+    uint8_t *buffer = (uint8_t *)malloc((size_t)size);
     if (!buffer)
     {
         fclose(f);
         return result;
     }
 
-    fread(buffer, 1, size, f);
+    if (fread((char *)buffer, 1, (size_t)size, f) != (size_t)size)
+    {
+        free(buffer);
+        fclose(f);
+        return result;
+    }
     fclose(f);
 
     int w, h, channels;
-    uint32_t *data = (uint32_t *)stbi_load_from_memory(buffer, size, &w, &h, &channels, 4); // force RGBA
+    uint8_t *rgba = stbi_load_from_memory(buffer, (int)size, &w, &h, &channels, 4); // force RGBA
     free(buffer);
 
-    if (data)
+    if (rgba && w > 0 && h > 0 && (size_t)w <= SIZE_MAX / (size_t)h / sizeof(uint32_t))
     {
+        uint32_t *data = (uint32_t *)rgba;
+        size_t pixel_count = (size_t)w * (size_t)h;
+        for (size_t i = 0; i < pixel_count; i++)
+        {
+            uint8_t r = rgba[i * 4], g = rgba[i * 4 + 1], b = rgba[i * 4 + 2], a = rgba[i * 4 + 3];
+            data[i] = ((uint32_t)a << 24) | ((uint32_t)r << 16) | ((uint32_t)g << 8) | b;
+        }
         result.width = w;
         result.height = h;
         result.channels = 4;
         result.pixels = data;
+    }
+    else if (rgba)
+    {
+        stbi_image_free(rgba);
     }
 
     return result;

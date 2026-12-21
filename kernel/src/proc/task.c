@@ -362,7 +362,10 @@ int setup_initial_stack(process_t *proc)
     sp -= sizeof(char *);
     *(char **)sp = NULL;
 
+    // The ELF entry point follows the x86-64 ABI and may use aligned SIMD
+    // stack accesses before it makes its first call.
     proc->task.state.rsp -= (uint64_t)stack_top - (uint64_t)sp;
+    proc->task.state.rsp &= ~(uint64_t)0xF;
     proc->task.state.rdi = proc->num_arguments;
     proc->task.state.rsi = (uint64_t)argv_start;
     proc->task.state.rdx = proc->num_envars;

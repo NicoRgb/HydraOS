@@ -21,6 +21,6 @@ size_t get_framebuffer_size(video_rect_t *rect);
 
 void get_display_rect(int display_id, video_rect_t *rect);
 uint32_t *create_framebuffer(int display_id, video_rect_t *rect);
-void update_display(uint32_t *fb, video_rect_t *rect);
+int update_display(uint32_t *fb, video_rect_t *rect);
 
 #endif

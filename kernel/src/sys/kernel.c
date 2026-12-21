@@ -396,7 +396,6 @@ void kmain()
     {
         PANIC("failed to register process");
     }
-    PANIC("failed to launch '/bin/sysinit'");
 
     scheduler_init();
 

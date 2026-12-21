@@ -64,7 +64,7 @@ uint32_t *create_framebuffer(int display_id, video_rect_t *rect)
     return fb;
 }
 
-void update_display(uint32_t *fb, video_rect_t *rect)
+int update_display(uint32_t *fb, video_rect_t *rect)
 {
-    syscall_video_update_display(fb, rect);
+    return (int)syscall_video_update_display(fb, rect);
 }

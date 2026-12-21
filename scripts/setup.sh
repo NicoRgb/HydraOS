@@ -1,13 +1,11 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
-set -e
+set -Eeuo pipefail
 
-if not command -v python3 &>/dev/null; then
-    echo "error: python3 is required to run setup script"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+if ! command -v python3 >/dev/null 2>&1; then
+    printf 'error: Python 3 is required for the dependency checker\n' >&2
     exit 1
 fi
 
-DIR="`dirname "${BASH_SOURCE[0]}"`"
-cd "$DIR" || exit
-
-python3 setup.py
+exec python3 "$SCRIPT_DIR/setup.py" "$@"
