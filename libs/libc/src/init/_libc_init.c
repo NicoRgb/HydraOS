@@ -2,6 +2,8 @@
 #include <stddef.h>
 
 #include <vec.h>
+#include <stdlib.h>
+#include <string.h>
 
 extern uint64_t _stdin;
 extern uint64_t _stdout;
@@ -31,6 +33,11 @@ void initialize_standard_library(int argc, char **argv, int envc, char **envp)
 
     for (int i = 0; i < envc; i++)
     {
-        cvector_push(environment_args, envp[i]);
+        if (!envp || !envp[i]) continue;
+        size_t length = strlen(envp[i]) + 1;
+        char *copy = malloc(length);
+        if (!copy) syscall_exit(1);
+        memcpy(copy, envp[i], length);
+        cvector_push(environment_args, copy);
     }
 }
