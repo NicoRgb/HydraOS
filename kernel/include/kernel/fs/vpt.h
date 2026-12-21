@@ -13,6 +13,7 @@ typedef struct _virtual_blockdev
 {
     device_t *bdev;
     size_t lba_offset;
+    size_t num_blocks;
     uint32_t type;
     uint8_t index;
     struct _partition_table *pt;

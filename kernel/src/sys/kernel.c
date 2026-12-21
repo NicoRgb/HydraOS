@@ -91,10 +91,21 @@ static KRES process_mmap(struct multiboot_tag_mmap *multiboot2_mmap)
          (uintptr_t)entry < (uintptr_t)multiboot2_mmap + multiboot2_mmap->size;
          entry = (multiboot_memory_map_t *)((uintptr_t)entry + multiboot2_mmap->entry_size))
     {
+        if (boot_info.num_mmap_entries >= MAX_MMAP_ENTRIES || multiboot2_mmap->entry_size == 0)
+        {
+            return -RES_OVERFLOW;
+        }
         switch (entry->type)
         {
         case MULTIBOOT_MEMORY_AVAILABLE:
-            boot_info.total_memory = entry->addr + entry->len;
+            if (entry->addr + entry->len < entry->addr)
+            {
+                return -RES_OVERFLOW;
+            }
+            if (entry->addr + entry->len > boot_info.total_memory)
+            {
+                boot_info.total_memory = entry->addr + entry->len;
+            }
 
             boot_info.memory_map[boot_info.num_mmap_entries].addr = entry->addr;
             boot_info.memory_map[boot_info.num_mmap_entries].size = entry->len;
@@ -102,7 +113,8 @@ static KRES process_mmap(struct multiboot_tag_mmap *multiboot2_mmap)
             if (entry->addr == 0)
             {
                 boot_info.memory_map[boot_info.num_mmap_entries].addr += 4096;
-                boot_info.memory_map[boot_info.num_mmap_entries].size -= 4096;
+                boot_info.memory_map[boot_info.num_mmap_entries].size =
+                    entry->len > 4096 ? entry->len - 4096 : 0;
             }
             break;
         case MULTIBOOT_MEMORY_RESERVED:
@@ -125,6 +137,8 @@ static KRES process_mmap(struct multiboot_tag_mmap *multiboot2_mmap)
             boot_info.memory_map[boot_info.num_mmap_entries].size = entry->len;
             boot_info.memory_map[boot_info.num_mmap_entries].type = MMAP_ENTRY_TYPE_RESERVED;
             break;
+        default:
+            continue;
         }
 
         boot_info.num_mmap_entries++;
@@ -341,14 +355,11 @@ void kmain()
                 break;
             }
             LOG_INFO(" - parititon type: 0x%x", part->type);
-            if (part->type == 0x83)
+            if (vfs_mount_blockdev(part, "/") < 0)
             {
-                if (vfs_mount_blockdev(part, "/") < 0)
-                {
-                    PANIC("failed to mount partition");
-                }
-                LOG_INFO("mounted");
+                continue;
             }
+            LOG_INFO("mounted");
         }
     } while (i > 0);
 

@@ -104,14 +104,23 @@ stream_t *devfs_open(const char *path, uint8_t action, mount_node_t *mount)
 
 int devfs_close(stream_t *stream_clone)
 {
+    (void)stream_clone;
+    return 0;
 }
 
-int devfs_readdir(stream_t *stream_clone, int index, char *path)
+int devfs_readdir(stream_t *stream_clone, int index, char *path, size_t path_capacity)
 {
+    (void)stream_clone;
+    (void)index;
+    (void)path;
+    (void)path_capacity;
+    return -RES_EUNKNOWN;
 }
 
 int devfs_delete(stream_t *stream_clone)
 {
+    (void)stream_clone;
+    return -RES_UNAVAILABLE;
 }
 
 void *devfs_init(virtual_blockdev_t *bdev)

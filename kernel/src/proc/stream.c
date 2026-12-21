@@ -20,12 +20,15 @@ stream_t *stream_create_bidirectional(uint8_t flags)
     stream->buffer = kmalloc(sizeof(shared_ring_buffer_t));
     if (!stream->buffer)
     {
+        kfree(stream);
         return NULL;
     }
 
     stream->buffer->buffer = pmm_alloc();
-    if (!stream->buffer)
+    if (!stream->buffer->buffer)
     {
+        kfree(stream->buffer);
+        kfree(stream);
         return NULL;
     }
     
@@ -76,6 +79,10 @@ stream_t *stream_create_driver(uint8_t flags, device_t *device, mount_node_t *mo
 
 void stream_free(stream_t *stream)
 {
+    if (!stream)
+    {
+        return;
+    }
     switch (stream->type)
     {
     case STREAM_TYPE_BIDIRECTIONAL:
@@ -95,6 +102,7 @@ void stream_free(stream_t *stream)
         PANIC("invalid stream type");
         break;
     }
+    kfree(stream);
 }
 
 int stream_read(stream_t *stream, uint8_t *data, size_t size, size_t *bytes_read)
@@ -118,9 +126,20 @@ int stream_read(stream_t *stream, uint8_t *data, size_t size, size_t *bytes_read
         }
         break;
     case STREAM_TYPE_FILE:
-        // TODO: maybe check for filesize and offset
+        if (!stream->node)
+        {
+            return -RES_INVARG;
+        }
+        if (stream->node->offset >= stream->node->filesize)
+        {
+            break;
+        }
         *bytes_read = size;
-        int res = vfs_read(stream, size, data);
+        if (*bytes_read > stream->node->filesize - stream->node->offset)
+        {
+            *bytes_read = stream->node->filesize - stream->node->offset;
+        }
+        int res = vfs_read(stream, *bytes_read, data);
         if (res < 0)
         {
             return -RES_EUNKNOWN;
@@ -267,7 +286,24 @@ stream_t *stream_clone(stream_t *src)
         return dest;
     }
     case STREAM_TYPE_FILE:
-        return stream_create_file(src->node, src->mount);
+    {
+        if (!src->node)
+        {
+            return NULL;
+        }
+        struct _file_node *node = kmalloc(sizeof(*node));
+        if (!node)
+        {
+            return NULL;
+        }
+        memcpy(node, src->node, sizeof(*node));
+        stream_t *dest = stream_create_file(node, src->mount);
+        if (!dest)
+        {
+            kfree(node);
+        }
+        return dest;
+    }
     case STREAM_TYPE_DRIVER:
         return stream_create_driver(src->flags, src->device, src->mount);
     default:

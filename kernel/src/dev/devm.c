@@ -236,11 +236,19 @@ int device_write(char c, chardev_color_t fg, chardev_color_t bg, device_t *dev)
 
 int device_read_block(uint64_t lba, uint8_t *data, device_t *dev)
 {
+    if (!dev || !data || !dev->ops || !dev->ops->read_block || lba >= dev->num_blocks)
+    {
+        return -RES_INVARG;
+    }
     return dev->ops->read_block(lba, data, dev);
 }
 
 int device_write_block(uint64_t lba, const uint8_t *data, device_t *dev)
 {
+    if (!dev || !data || !dev->ops || !dev->ops->write_block || lba >= dev->num_blocks)
+    {
+        return -RES_INVARG;
+    }
     return dev->ops->write_block(lba, data, dev);
 }
 

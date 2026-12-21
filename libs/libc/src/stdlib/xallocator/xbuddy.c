@@ -142,6 +142,7 @@ buddy_allocator_t *buddy_allocator_init(buddy_allocator_params_t params, void *m
     validate_parameters(params);
 
     buddy_allocator_t *b = (buddy_allocator_t *)metadata;
+    b->params = params;
 
     b->num_subranges = params.total_size / params.min_alloc_size;
     b->subrange_infos = (subrange_info_t *)((uintptr_t)metadata + sizeof(buddy_allocator_t));
@@ -237,6 +238,8 @@ buddy_t buddy_alloc(buddy_allocator_t* b, uint64_t size)
 
 uint64_t buddy_free(buddy_allocator_t* b, uint64_t offset)
 {
+    assert(b != NULL);
+    assert(offset < b->params.total_size);
     assert((offset & ((1ULL << b->min_alloc_log2) - 1)) == 0);
 
     uint16_t subrange = (uint16_t)(offset >> b->min_alloc_log2);
@@ -281,10 +284,17 @@ uint64_t buddy_free(buddy_allocator_t* b, uint64_t offset)
 
 uint64_t buddy_get_size(buddy_allocator_t* b, uint64_t offset)
 {
-    assert((offset & ((1ULL << b->min_alloc_log2) - 1)) == 0);
+    if (!b || offset >= b->params.total_size || (offset & ((1ULL << b->min_alloc_log2) - 1)) != 0)
+    {
+        return 0;
+    }
 
     uint16_t subrange = (uint16_t)(offset >> b->min_alloc_log2);
     subrange_info_t* info = &b->subrange_infos[subrange];
+    if (!info->allocated || info->in_freelist)
+    {
+        return 0;
+    }
     uint8_t freelist = info->freelist_index;
 
     return (uint64_t)1 << (b->min_alloc_log2 + freelist);

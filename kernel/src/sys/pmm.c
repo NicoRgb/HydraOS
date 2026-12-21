@@ -33,14 +33,38 @@ static bool bit_get(const uint64_t *bitmap, uint64_t index)
 
 int pmm_init(memory_map_entry_t *memory_map, uint64_t num_mmap_entries, uint64_t total_memory)
 {
-    int res = 0;
+    (void)total_memory;
+    if (!memory_map || num_mmap_entries == 0)
+    {
+        return -1;
+    }
+
     memset(&page_allocator, 0, sizeof(page_allocator));
 
-    page_allocator.num_pages = total_memory / PAGE_SIZE;
-    page_allocator.max_addr = memory_map[num_mmap_entries - 1].addr + memory_map[num_mmap_entries - 1].size;
-    page_allocator.bitmap = (uint64_t *)page_allocator.max_addr; // needed for validation... nullptr is a possible value here, max_addr isn't
+    for (uint64_t i = 0; i < num_mmap_entries; i++)
+    {
+        uint64_t end = memory_map[i].addr + memory_map[i].size;
+        if (end < memory_map[i].addr)
+        {
+            return -1;
+        }
+        if (memory_map[i].type == MMAP_ENTRY_TYPE_AVAILABLE && end > page_allocator.max_addr)
+        {
+            page_allocator.max_addr = end;
+        }
+    }
+    if (page_allocator.max_addr > UINT64_MAX - (PAGE_SIZE - 1))
+    {
+        return -1;
+    }
+    page_allocator.num_pages = (page_allocator.max_addr + PAGE_SIZE - 1) / PAGE_SIZE;
+    if (page_allocator.num_pages == 0 || page_allocator.num_pages > UINT64_MAX - 63)
+    {
+        return -1;
+    }
 
-    uint64_t bitmap_size = (page_allocator.num_pages + 8 - 1) / 8;
+    uint64_t bitmap_size = ((page_allocator.num_pages + 63) / 64) * 8;
+    page_allocator.bitmap = NULL;
     for (uint64_t i = 0; i < num_mmap_entries; i++)
     {
         if (memory_map[i].type != MMAP_ENTRY_TYPE_AVAILABLE)
@@ -48,7 +72,7 @@ int pmm_init(memory_map_entry_t *memory_map, uint64_t num_mmap_entries, uint64_t
             continue;
         }
 
-        if (memory_map[i].size < bitmap_size)
+        if (memory_map[i].size < bitmap_size || memory_map[i].addr + bitmap_size < memory_map[i].addr)
         {
             continue;
         }
@@ -59,10 +83,9 @@ int pmm_init(memory_map_entry_t *memory_map, uint64_t num_mmap_entries, uint64_t
         break;
     }
 
-    if ((uint64_t)page_allocator.bitmap == page_allocator.max_addr)
+    if (!page_allocator.bitmap)
     {
-        res = -1;
-        goto out;
+        return -1;
     }
 
     memset(page_allocator.bitmap, 0xFF, bitmap_size); // mark everything as reserved/used
@@ -73,43 +96,66 @@ int pmm_init(memory_map_entry_t *memory_map, uint64_t num_mmap_entries, uint64_t
             continue;
         }
 
+        uint64_t end_addr = memory_map[i].addr + memory_map[i].size;
         uint64_t start_page = (memory_map[i].addr + PAGE_SIZE - 1) / PAGE_SIZE;
-        for (uint64_t j = 0; j < memory_map[i].size / PAGE_SIZE; j++)
+        uint64_t end_page = end_addr / PAGE_SIZE;
+        if (start_page > page_allocator.num_pages)
         {
-            uint64_t page_index = start_page + j;
+            continue;
+        }
+        if (end_page > page_allocator.num_pages)
+        {
+            end_page = page_allocator.num_pages;
+        }
+        for (uint64_t page_index = start_page; page_index < end_page; page_index++)
+        {
             bit_clear(page_allocator.bitmap, page_index);
         }
     }
 
-out:
-    return res;
+    return 0;
 }
 
 void pmm_reserve(uint64_t *page)
 {
-    bit_set(page_allocator.bitmap, (uintptr_t)page / PAGE_SIZE);
+    uintptr_t address = (uintptr_t)page;
+    if (!page_allocator.bitmap || address / PAGE_SIZE >= page_allocator.num_pages)
+    {
+        return;
+    }
+    bit_set(page_allocator.bitmap, address / PAGE_SIZE);
 }
 
 void *pmm_alloc(void)
 {
-    for (uint64_t i = page_allocator.last_index; i < page_allocator.num_pages; i++)
+    if (!page_allocator.bitmap || page_allocator.num_pages == 0)
     {
+        return NULL;
+    }
+
+    for (uint64_t scanned = 0; scanned < page_allocator.num_pages; scanned++)
+    {
+        uint64_t i = (page_allocator.last_index + scanned) % page_allocator.num_pages;
         if (bit_get(page_allocator.bitmap, i))
             continue;
 
         bit_set(page_allocator.bitmap, i);
-        page_allocator.last_index = i;
+        page_allocator.last_index = (i + 1) % page_allocator.num_pages;
 
         return (void *)(i * PAGE_SIZE);
     }
 
-    PANIC("page allocation failed");
     return NULL;
 }
 
 void *pmm_alloc_contiguous(size_t num_pages)
 {
     if (num_pages == 0 || num_pages > page_allocator.num_pages)
+    {
+        return NULL;
+    }
+
+    if (!page_allocator.bitmap)
     {
         return NULL;
     }
@@ -137,7 +183,7 @@ void *pmm_alloc_contiguous(size_t num_pages)
                 bit_set(page_allocator.bitmap, i + j);
             }
 
-            page_allocator.last_index = i + num_pages - 1;
+            page_allocator.last_index = (i + num_pages) % page_allocator.num_pages;
 
             return (void *)(i * PAGE_SIZE);
         }
@@ -148,7 +194,16 @@ void *pmm_alloc_contiguous(size_t num_pages)
 
 void pmm_free(uint64_t *page)
 {
-    uint64_t index = (uint64_t)page / PAGE_SIZE;
+    if (!page)
+    {
+        return;
+    }
+    uintptr_t address = (uintptr_t)page;
+    if (!page_allocator.bitmap || address % PAGE_SIZE != 0 || address / PAGE_SIZE >= page_allocator.num_pages)
+    {
+        return;
+    }
+    uint64_t index = address / PAGE_SIZE;
     bit_clear(page_allocator.bitmap, index);
     page_allocator.last_index = index;
 }
@@ -166,7 +221,7 @@ void slab_init(slab_allocator_t *slab, void *page)
 
 void *slab_alloc(slab_allocator_t *slab, uint8_t size)
 {
-    if (slab->address + size >= slab->max_address)
+    if (!slab || slab->address > slab->max_address || size > slab->max_address - slab->address)
     {
         return NULL;
     }

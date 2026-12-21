@@ -40,12 +40,12 @@ process_t *process_create(const char *path)
 
     strncpy(proc->path, path, MAX_PATH);
     proc->pml4 = pmm_alloc();
-    memset(proc->pml4, 0, PAGE_SIZE);
     if (!proc->pml4)
     {
         process_free(proc);
         return NULL;
     }
+    memset(proc->pml4, 0, PAGE_SIZE);
 
     for (uintptr_t i = (uintptr_t)&__kernel_start; i < (uintptr_t)&__kernel_end; i += PAGE_SIZE)
     {
@@ -63,17 +63,22 @@ process_t *process_create(const char *path)
         process_free(proc);
         return NULL;
     }
+    memset(proc->task.stack_pages, 0, proc->task.num_stack_pages * sizeof(void *));
 
+    void *stack_base = pmm_alloc_contiguous(proc->task.num_stack_pages);
+    if (!stack_base)
+    {
+        process_free(proc);
+        return NULL;
+    }
     for (size_t i = 0; i < proc->task.num_stack_pages; i++)
     {
-        proc->task.stack_pages[i] = pmm_alloc();
-        if (!proc->task.stack_pages[i])
-        {
-            process_free(proc);
-            return NULL;
-        }
-
-        if (pml4_map(proc->pml4, (void *)(PROCESS_STACK_VADDR_BASE + (PROCESS_STACK_SIZE - i * PAGE_SIZE)), proc->task.stack_pages[i], PAGE_PRESENT | PAGE_WRITABLE | PAGE_USER) < 0)
+        proc->task.stack_pages[i] = (void *)((uintptr_t)stack_base +
+                                             (proc->task.num_stack_pages - 1 - i) * PAGE_SIZE);
+    }
+    for (size_t i = 0; i < proc->task.num_stack_pages; i++)
+    {
+        if (pml4_map(proc->pml4, (void *)(PROCESS_STACK_VADDR_BASE + PROCESS_STACK_SIZE - PAGE_SIZE - i * PAGE_SIZE), proc->task.stack_pages[i], PAGE_PRESENT | PAGE_WRITABLE | PAGE_USER) < 0)
         {
             process_free(proc);
             return NULL;
@@ -107,9 +112,8 @@ process_t *process_clone(process_t *_proc)
         return NULL;
     }
 
-    proc->num_heap_pages = _proc->num_heap_pages;
-
     memset(proc, 0, sizeof(process_t));
+    proc->num_heap_pages = _proc->num_heap_pages;
 
     proc->elf = elf_load(_proc->path);
     if (!proc->elf)
@@ -122,12 +126,12 @@ process_t *process_clone(process_t *_proc)
 
     strncpy(proc->path, _proc->path, MAX_PATH);
     proc->pml4 = pmm_alloc();
-    memset(proc->pml4, 0, PAGE_SIZE);
     if (!proc->pml4)
     {
         process_free(proc);
         return NULL;
     }
+    memset(proc->pml4, 0, PAGE_SIZE);
 
     for (uintptr_t i = (uintptr_t)&__kernel_start; i < (uintptr_t)&__kernel_end; i += PAGE_SIZE)
     {
@@ -145,41 +149,50 @@ process_t *process_clone(process_t *_proc)
         process_free(proc);
         return NULL;
     }
+    memset(proc->task.stack_pages, 0, proc->task.num_stack_pages * sizeof(void *));
 
+    void *stack_base = pmm_alloc_contiguous(proc->task.num_stack_pages);
+    if (!stack_base)
+    {
+        process_free(proc);
+        return NULL;
+    }
     for (size_t i = 0; i < proc->task.num_stack_pages; i++)
     {
-        proc->task.stack_pages[i] = pmm_alloc();
-        if (!proc->task.stack_pages[i])
-        {
-            process_free(proc);
-            return NULL;
-        }
+        proc->task.stack_pages[i] = (void *)((uintptr_t)stack_base +
+                                             (proc->task.num_stack_pages - 1 - i) * PAGE_SIZE);
+    }
+    for (size_t i = 0; i < proc->task.num_stack_pages; i++)
+    {
 
         memcpy(proc->task.stack_pages[i], _proc->task.stack_pages[i], PAGE_SIZE);
 
-        if (pml4_map(proc->pml4, (void *)(PROCESS_STACK_VADDR_BASE + (PROCESS_STACK_SIZE - i * PAGE_SIZE)), proc->task.stack_pages[i], PAGE_PRESENT | PAGE_WRITABLE | PAGE_USER) < 0)
+        if (pml4_map(proc->pml4, (void *)(PROCESS_STACK_VADDR_BASE + PROCESS_STACK_SIZE - PAGE_SIZE - i * PAGE_SIZE), proc->task.stack_pages[i], PAGE_PRESENT | PAGE_WRITABLE | PAGE_USER) < 0)
         {
             process_free(proc);
             return NULL;
         }
     }
 
+    proc->num_heap_pages = 0;
     for (size_t i = 0; i < _proc->num_heap_pages; i++)
     {
-        proc->heap_pages[i] = pmm_alloc();
-        if (!proc->heap_pages[i])
+        void *heap_page = pmm_alloc();
+        if (!heap_page)
         {
             process_free(proc);
             return NULL;
         }
 
-        memcpy(proc->heap_pages[i], _proc->heap_pages[i], PAGE_SIZE);
+        proc->heap_pages[i] = heap_page;
+        memcpy(heap_page, _proc->heap_pages[i], PAGE_SIZE);
 
-        if (pml4_map(proc->pml4, (void *)(PROCESS_HEAP_VADDR_BASE + (i * PAGE_SIZE)), proc->heap_pages[i], PAGE_PRESENT | PAGE_WRITABLE | PAGE_USER) < 0)
+        if (pml4_map(proc->pml4, (void *)(PROCESS_HEAP_VADDR_BASE + (i * PAGE_SIZE)), heap_page, PAGE_PRESENT | PAGE_WRITABLE | PAGE_USER) < 0)
         {
             process_free(proc);
             return NULL;
         }
+        proc->num_heap_pages++;
     }
 
     if (elf_load_and_map_copy(proc, proc->elf, _proc) < 0)
@@ -229,6 +242,10 @@ int process_set_envars(process_t *proc, char **envars, uint16_t num_envars)
 
 int process_set_stdin(process_t *proc, stream_t *stdin)
 {
+    if (!proc || !stdin)
+    {
+        return -RES_INVARG;
+    }
     if (proc->streams[0] != NULL)
     {
         return -RES_EUNKNOWN;
@@ -237,14 +254,17 @@ int process_set_stdin(process_t *proc, stream_t *stdin)
     proc->streams[0] = stream_clone(stdin);
     if (!proc->streams[0])
     {
-        process_free(proc);
-        return -RES_EUNKNOWN;
+        return -RES_NOMEM;
     }
     return RES_SUCCESS;
 }
 
 int process_set_stdout(process_t *proc, stream_t *stdout)
 {
+    if (!proc || !stdout)
+    {
+        return -RES_INVARG;
+    }
     if (proc->streams[1] != NULL)
     {
         return -RES_EUNKNOWN;
@@ -253,14 +273,17 @@ int process_set_stdout(process_t *proc, stream_t *stdout)
     proc->streams[1] = stream_clone(stdout);
     if (!proc->streams[1])
     {
-        process_free(proc);
-        return -RES_EUNKNOWN;
+        return -RES_NOMEM;
     }
     return RES_SUCCESS;
 }
 
 int process_set_stderr(process_t *proc, stream_t *stderr)
 {
+    if (!proc || !stderr)
+    {
+        return -RES_INVARG;
+    }
     if (proc->streams[2] != NULL)
     {
         return -RES_EUNKNOWN;
@@ -269,8 +292,7 @@ int process_set_stderr(process_t *proc, stream_t *stderr)
     proc->streams[2] = stream_clone(stderr);
     if (!proc->streams[2])
     {
-        process_free(proc);
-        return -RES_EUNKNOWN;
+        return -RES_NOMEM;
     }
     return RES_SUCCESS;
 }
@@ -278,9 +300,17 @@ int process_set_stderr(process_t *proc, stream_t *stderr)
 int setup_initial_stack(process_t *proc)
 {
     uint8_t *stack_top = (uint8_t *)pml4_get_phys(proc->pml4, (void *)proc->task.state.rsp, true);
+    if (!stack_top)
+    {
+        return -RES_INVARG;
+    }
     uint8_t *sp = stack_top;
 
     char **argv_pointers = (char **)kmalloc(proc->num_arguments * sizeof(char *));
+    if (!argv_pointers)
+    {
+        return -RES_NOMEM;
+    }
 
     for (int i = proc->num_arguments - 1; i >= 0; i--)
     {
@@ -291,7 +321,12 @@ int setup_initial_stack(process_t *proc)
         argv_pointers[i] = (char *)(proc->task.state.rsp - ((uint64_t)stack_top - (uint64_t)sp));
     }
 
-    char **envar_pointers = (char **)kmalloc(proc->num_arguments * sizeof(char *));
+    char **envar_pointers = (char **)kmalloc(proc->num_envars * sizeof(char *));
+    if (!envar_pointers)
+    {
+        kfree(argv_pointers);
+        return -RES_NOMEM;
+    }
 
     for (int i = proc->num_envars - 1; i >= 0; i--)
     {
@@ -333,32 +368,35 @@ int setup_initial_stack(process_t *proc)
     proc->task.state.rdx = proc->num_envars;
     proc->task.state.rcx = (uint64_t)envp_start;
 
+    kfree(argv_pointers);
+    kfree(envar_pointers);
+
     return RES_SUCCESS;
 }
 
 void *process_allocate_page(process_t *proc)
 {
-    size_t index = proc->num_heap_pages++;
+    if (!proc || proc->num_heap_pages >= PROCESS_MAX_HEAP_PAGES)
+    {
+        return NULL;
+    }
+    size_t index = proc->num_heap_pages;
     void *virt = (void *)(PROCESS_HEAP_VADDR_BASE + (index * PAGE_SIZE));
 
-    if (index > PROCESS_MAX_HEAP_PAGES)
-    {
-        PANIC("process reached heap limit");
-        return NULL;
-    }
-
-    proc->heap_pages[index] = pmm_alloc();
-    if (proc->heap_pages[index] == NULL)
+    void *page = pmm_alloc();
+    if (!page)
     {
         return NULL;
     }
 
-    if (pml4_map(proc->pml4, virt, proc->heap_pages[index], PAGE_PRESENT | PAGE_WRITABLE | PAGE_USER) < 0)
+    if (pml4_map(proc->pml4, virt, page, PAGE_PRESENT | PAGE_WRITABLE | PAGE_USER) < 0)
     {
-        PANIC("page mapping failed");
+        pmm_free(page);
         return NULL;
     }
 
+    proc->heap_pages[index] = page;
+    proc->num_heap_pages++;
     return virt;
 }
 
@@ -401,6 +439,10 @@ size_t process_insert_file(process_t *proc, const char *path, uint8_t open_actio
 
 void process_remove_stream(process_t *proc, size_t index)
 {
+    if (!proc || index >= PROCESS_MAX_STREAMS)
+    {
+        return;
+    }
     stream_free(proc->streams[index]);
     proc->streams[index] = NULL;
 }
@@ -427,7 +469,7 @@ void process_free(process_t *proc)
     }
     if (proc->pml4)
     {
-        pmm_free((uint64_t *)proc->pml4);
+        pml4_destroy(proc->pml4);
     }
     if (proc->data_pages)
     {
@@ -444,6 +486,22 @@ void process_free(process_t *proc)
             pmm_free(proc->task.stack_pages[i]);
         }
         kfree(proc->task.stack_pages);
+    }
+    for (size_t i = 0; i < proc->num_heap_pages; i++)
+    {
+        if (proc->heap_pages[i])
+        {
+            pmm_free(proc->heap_pages[i]);
+        }
+    }
+
+    if (proc->envars)
+    {
+        for (uint16_t i = 0; i < proc->num_envars; i++)
+        {
+            kfree(proc->envars[i]);
+        }
+        kfree(proc->envars);
     }
 
     for (int i = 0; i < PROCESS_MAX_STREAMS; i++)

@@ -71,7 +71,7 @@ typedef struct _filesystem
     int (*fs_close)(stream_t *);
     int (*fs_read)(stream_t *, size_t, uint8_t *);
     int (*fs_write)(stream_t *, size_t, const uint8_t *);
-    int (*fs_readdir)(stream_t *, int, char *);
+    int (*fs_readdir)(stream_t *, int, char *, size_t);
     int (*fs_delete)(stream_t *);
 } filesystem_t;
 
@@ -97,5 +97,6 @@ int vfs_write(stream_t *stream, size_t size, const uint8_t *buf);
 int vfs_readdir(stream_t *stream, int index, dirent_t *dirent);
 int vfs_delete(stream_t *stream); // doesnt close node
 int vfs_seek(stream_t *stream, size_t n, uint8_t type);
+char *vfs_get_mount_path(mount_node_t *mount);
 
 #endif

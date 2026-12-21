@@ -175,6 +175,11 @@ static int load_phdr(elf_file_t *elf_file, Elf64_Phdr *ph, process_t *proc, uint
         memset(page, 0, PAGE_SIZE);
 
         uint64_t page_vaddr = aligned_vaddr + i * PAGE_SIZE;
+        if (seg_offset < offset_in_page)
+        {
+            pmm_free(page);
+            return -RES_INVARG;
+        }
         uint64_t file_page_offset = seg_offset + i * PAGE_SIZE - offset_in_page;
 
         if (file_page_offset + PAGE_SIZE > seg_offset && file_page_offset < file_end)
@@ -195,11 +200,17 @@ static int load_phdr(elf_file_t *elf_file, Elf64_Phdr *ph, process_t *proc, uint
 
             int status = vfs_seek(elf_file->file, file_page_offset + file_read_offset, SEEK_TYPE_SET);
             if (status < 0)
+            {
+                pmm_free(page);
                 return status;
+            }
 
             status = vfs_read(elf_file->file, read_len, (uint8_t *)page + file_read_offset);
             if (status < 0)
+            {
+                pmm_free(page);
                 return status;
+            }
         }
         else if (original)
         {
@@ -215,6 +226,7 @@ static int load_phdr(elf_file_t *elf_file, Elf64_Phdr *ph, process_t *proc, uint
         int status = pml4_map(proc->pml4, (void *)page_vaddr, page, flags);
         if (status < 0)
         {
+            pmm_free(page);
             return status;
         }
 
@@ -238,7 +250,22 @@ int elf_load_and_map(process_t *proc, elf_file_t *elf_file)
         {
             continue;
         }
-        proc->num_data_pages += (phdr->p_memsz + PAGE_SIZE - 1) / PAGE_SIZE;
+        uint64_t offset = phdr->p_vaddr & (PAGE_SIZE - 1);
+        if (phdr->p_memsz > UINT64_MAX - offset)
+        {
+            return -RES_OVERFLOW;
+        }
+        uint64_t span = phdr->p_memsz + offset;
+        if (span > UINT64_MAX - (PAGE_SIZE - 1))
+        {
+            return -RES_OVERFLOW;
+        }
+        uint64_t pages = (span + PAGE_SIZE - 1) / PAGE_SIZE;
+        if (proc->num_data_pages > SIZE_MAX - pages)
+        {
+            return -RES_OVERFLOW;
+        }
+        proc->num_data_pages += pages;
     }
 
     proc->data_pages = kmalloc(proc->num_data_pages * sizeof(void *));
@@ -246,6 +273,7 @@ int elf_load_and_map(process_t *proc, elf_file_t *elf_file)
     {
         return -RES_NOMEM;
     }
+    memset(proc->data_pages, 0, proc->num_data_pages * sizeof(void *));
 
     uint64_t data_pages_index = 0;
     for (Elf64_Half i = 0; i < header->e_phnum; i++)
@@ -273,7 +301,22 @@ int elf_load_and_map_copy(process_t *proc, elf_file_t *elf_file, process_t *orig
         {
             continue;
         }
-        proc->num_data_pages += (phdr->p_memsz + PAGE_SIZE - 1) / PAGE_SIZE;
+        uint64_t offset = phdr->p_vaddr & (PAGE_SIZE - 1);
+        if (phdr->p_memsz > UINT64_MAX - offset)
+        {
+            return -RES_OVERFLOW;
+        }
+        uint64_t span = phdr->p_memsz + offset;
+        if (span > UINT64_MAX - (PAGE_SIZE - 1))
+        {
+            return -RES_OVERFLOW;
+        }
+        uint64_t pages = (span + PAGE_SIZE - 1) / PAGE_SIZE;
+        if (proc->num_data_pages > SIZE_MAX - pages)
+        {
+            return -RES_OVERFLOW;
+        }
+        proc->num_data_pages += pages;
     }
 
     proc->data_pages = kmalloc(proc->num_data_pages * sizeof(void *));
@@ -281,6 +324,7 @@ int elf_load_and_map_copy(process_t *proc, elf_file_t *elf_file, process_t *orig
     {
         return -RES_NOMEM;
     }
+    memset(proc->data_pages, 0, proc->num_data_pages * sizeof(void *));
 
     uint64_t data_pages_index = 0;
     for (Elf64_Half i = 0; i < header->e_phnum; i++)

@@ -35,7 +35,7 @@ static int add_virtual_blockdev(virtual_blockdev_t *vbdev)
 
     vbdev_entry->next = vbdev;
     vbdev->next = NULL;
-    vbdev->prev = vbdev;
+    vbdev->prev = vbdev_entry;
     
     return 0;
 }
@@ -45,7 +45,8 @@ int scan_partition(device_t *bdev)
     partition_table_t *pt = NULL;
     for (size_t i = 0; i < partition_tables_size; i++)
     {
-        if (partition_tables[i]->pt_test(bdev) == 0)
+        if (partition_tables[i] && partition_tables[i]->pt_test &&
+            partition_tables[i]->pt_test(bdev) == 0)
         {
             pt = partition_tables[i];
             break;
@@ -64,6 +65,7 @@ int scan_partition(device_t *bdev)
         vbdev->pt = NULL;
         vbdev->bdev = bdev;
         vbdev->lba_offset = 0;
+        vbdev->num_blocks = bdev->num_blocks;
         vbdev->type = 0;
         vbdev->index = 0;
 
@@ -90,17 +92,25 @@ int scan_partition(device_t *bdev)
 
     vbdev->pt = pt;
     vbdev->bdev = bdev;
-    for (uint8_t i = 0; pt->pt_get(i, pt_data, vbdev) >= 0 && i < UINT8_MAX; i++)
+    for (uint16_t i = 0; i < UINT8_MAX; i++)
     {
+        if (pt->pt_get((uint8_t)i, pt_data, vbdev) < 0)
+        {
+            break;
+        }
+
         int status = add_virtual_blockdev(vbdev);
         if (status < 0)
         {
+            kfree(vbdev);
+            pt->pt_free(bdev, pt_data);
             return status;
         }
 
         vbdev = kmalloc(sizeof(virtual_blockdev_t));
         if (!vbdev)
         {
+            pt->pt_free(bdev, pt_data);
             return -RES_NOMEM;
         }
     }
@@ -123,18 +133,31 @@ int free_virtual_blockdevs(device_t *bdev)
         return -RES_INVARG;
     }
 
-    virtual_blockdev_t *vbdev = NULL;
-    for (vbdev = vbdevs_head; vbdev != NULL; vbdev = vbdev->next)
+    virtual_blockdev_t *vbdev = vbdevs_head;
+    while (vbdev != NULL)
     {
+        virtual_blockdev_t *next = vbdev->next;
         if (vbdev->bdev != bdev)
         {
+            vbdev = next;
             continue;
         }
 
-        vbdev->prev->next = vbdev->next;
-        vbdev->next->prev = vbdev->prev;
+        if (vbdev->prev)
+        {
+            vbdev->prev->next = vbdev->next;
+        }
+        else
+        {
+            vbdevs_head = vbdev->next;
+        }
+        if (vbdev->next)
+        {
+            vbdev->next->prev = vbdev->prev;
+        }
 
         kfree(vbdev);
+        vbdev = next;
     }
 
     return 0;
@@ -175,8 +198,14 @@ int register_partition_table(partition_table_t *pt)
 
     if (partition_tables_size >= partition_tables_capacity)
     {
-        partition_tables = krealloc(partition_tables, partition_tables_capacity + sizeof(partition_table_t *) * PARTITION_TABLES_CAPACITY_INCREASE);
-        partition_tables_capacity += PARTITION_TABLES_CAPACITY_INCREASE;
+        size_t new_capacity = partition_tables_capacity + PARTITION_TABLES_CAPACITY_INCREASE;
+        partition_table_t **new_tables = krealloc(partition_tables, new_capacity * sizeof(partition_table_t *));
+        if (!new_tables)
+        {
+            return -RES_NOMEM;
+        }
+        partition_tables = new_tables;
+        partition_tables_capacity = new_capacity;
     }
 
     partition_tables[partition_tables_size++] = pt;

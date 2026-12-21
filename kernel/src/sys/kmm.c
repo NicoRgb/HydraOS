@@ -23,33 +23,35 @@ extern page_table_t *kernel_pml4;
 uint64_t num_pages = 0;
 
 #define ALLOCATOR_BASE 0xFFFF800000200000
+#define KMM_MAX_HEAP_PAGES (64ULL * 1024 * 1024 / PAGE_SIZE)
 
 static void *request_memory(uint32_t n)
 {
-    void *res = NULL;
+    if (n == 0 || num_pages > KMM_MAX_HEAP_PAGES || n > KMM_MAX_HEAP_PAGES - num_pages)
+    {
+        return NULL;
+    }
+
+    uintptr_t base = ALLOCATOR_BASE + num_pages * PAGE_SIZE;
     for (uint32_t i = 0; i < n; i++)
     {
         void *page = pmm_alloc();
         if (!page)
         {
-            PANIC("kmm failure\n");
+            return NULL;
         }
 
-        if (!res)
-        {
-            res = page;
-        }
-
-        int status = pml4_map(kernel_pml4, (void *)(ALLOCATOR_BASE + num_pages * PAGE_SIZE), page, PAGE_PRESENT | PAGE_WRITABLE);
+        int status = pml4_map(kernel_pml4, (void *)(base + (uintptr_t)i * PAGE_SIZE), page, PAGE_PRESENT | PAGE_WRITABLE);
         if (status < 0)
         {
-            PANIC("kmm mapping failure\n");
+            pmm_free(page);
+            return NULL;
         }
-
+        // Keep each successful mapping reserved, even if a later page fails.
         num_pages++;
     }
 
-    return res;
+    return (void *)base;
 }
 
 typedef struct
@@ -157,10 +159,14 @@ static void buddy_remove_freelist(buddy_allocator_t *b, uint16_t subrange_idx, s
 
 static void validate_parameters(buddy_allocator_params_t params)
 {
+    KMM_ASSERT(params.min_alloc_size > 0);
+    KMM_ASSERT(params.max_alloc_size > 0);
+    KMM_ASSERT(params.total_size > 0);
     KMM_ASSERT((params.min_alloc_size & (params.min_alloc_size - 1)) == 0);
     KMM_ASSERT((params.max_alloc_size & (params.max_alloc_size - 1)) == 0);
     KMM_ASSERT(params.max_alloc_size >= params.min_alloc_size);
     KMM_ASSERT((params.total_size % params.max_alloc_size) == 0);
+    KMM_ASSERT(params.total_size / params.min_alloc_size <= UINT16_MAX);
 }
 
 uint64_t get_buddy_allocator_metadata_size(buddy_allocator_params_t params)
@@ -179,6 +185,7 @@ buddy_allocator_t *buddy_allocator_init(buddy_allocator_params_t params, void *m
     validate_parameters(params);
 
     buddy_allocator_t *b = (buddy_allocator_t *)metadata;
+    b->params = params;
 
     b->num_subranges = params.total_size / params.min_alloc_size;
     b->subrange_infos = (subrange_info_t *)((uintptr_t)metadata + sizeof(buddy_allocator_t));
@@ -281,6 +288,8 @@ buddy_t buddy_alloc(buddy_allocator_t* b, uint64_t size)
 
 uint64_t buddy_free(buddy_allocator_t* b, uint64_t offset)
 {
+    KMM_ASSERT(b != NULL);
+    KMM_ASSERT(offset < b->params.total_size);
     KMM_ASSERT((offset & ((1ULL << b->min_alloc_log2) - 1)) == 0);
 
     uint16_t subrange = (uint16_t)(offset >> b->min_alloc_log2);
@@ -330,10 +339,17 @@ uint64_t buddy_free(buddy_allocator_t* b, uint64_t offset)
 
 uint64_t buddy_get_size(buddy_allocator_t* b, uint64_t offset)
 {
-    KMM_ASSERT((offset & ((1ULL << b->min_alloc_log2) - 1)) == 0);
+    if (!b || offset >= b->params.total_size || (offset & ((1ULL << b->min_alloc_log2) - 1)) != 0)
+    {
+        return 0;
+    }
 
     uint16_t subrange = (uint16_t)(offset >> b->min_alloc_log2);
     subrange_info_t* info = &b->subrange_infos[subrange];
+    if (!info->allocated || info->in_freelist)
+    {
+        return 0;
+    }
     uint8_t freelist = info->freelist_index;
 
     return (uint64_t)1 << (b->min_alloc_log2 + freelist);
@@ -354,12 +370,19 @@ static uint32_t last_arena;
 
 static buddy_allocator_t *large_arena = NULL;
 static void *large_arena_base = NULL;
+static bool allocator_initialized = false;
+static bool large_arena_initialized = false;
 
 #define LARGE_ALLOCATION_THRESHOLD (64 * 1024)
 #define LARGE_ALLOCATION_MAX 16 * 1024 * 1024
 
 int allocator_init(void)
 {
+    if (allocator_initialized)
+    {
+        return RES_SUCCESS;
+    }
+
     last_arena = 0;
 
     buddy_allocator_params_t params = {.max_alloc_size = BUDDY_ALLOCATOR_MAX_ALLOCATION,
@@ -368,34 +391,60 @@ int allocator_init(void)
 
     uint64_t metadata_size = get_buddy_allocator_metadata_size(params);
     void *metadata = request_memory((metadata_size + PAGE_SIZE - 1) / PAGE_SIZE);
+    if (!metadata)
+    {
+        return -RES_NOMEM;
+    }
 
-    KMM_ASSERT(metadata);
-
-    num_buddy_allocators = 1;
     buddy_arenas[0] = buddy_allocator_init(params, metadata);
     buddy_arena_bases[0] = request_memory((BUDDY_ALLOCATOR_ARENA_SIZE + PAGE_SIZE - 1) / PAGE_SIZE);
+    if (!buddy_arena_bases[0])
+    {
+        return -RES_NOMEM;
+    }
+    num_buddy_allocators = 1;
+    allocator_initialized = true;
 
-    KMM_ASSERT(buddy_arena_bases[0]);
+    return RES_SUCCESS;
+}
 
-    buddy_allocator_params_t large_params = {
+static int initialize_large_arena(void)
+{
+    if (large_arena_initialized)
+    {
+        return RES_SUCCESS;
+    }
+
+    buddy_allocator_params_t params = {
         .max_alloc_size = LARGE_ALLOCATION_MAX,
         .min_alloc_size = LARGE_ALLOCATION_THRESHOLD,
         .total_size = LARGE_ALLOCATION_MAX
     };
+    uint64_t metadata_size = get_buddy_allocator_metadata_size(params);
+    void *metadata = request_memory((metadata_size + PAGE_SIZE - 1) / PAGE_SIZE);
+    if (!metadata)
+    {
+        return -RES_NOMEM;
+    }
+    void *base = request_memory((params.total_size + PAGE_SIZE - 1) / PAGE_SIZE);
+    if (!base)
+    {
+        return -RES_NOMEM;
+    }
 
-    uint64_t large_metadata_size = get_buddy_allocator_metadata_size(large_params);
-    void *large_metadata = request_memory((large_metadata_size + PAGE_SIZE - 1) / PAGE_SIZE);
-    KMM_ASSERT(large_metadata);
-
-    large_arena = buddy_allocator_init(large_params, large_metadata);
-    large_arena_base = request_memory((large_params.total_size + PAGE_SIZE - 1) / PAGE_SIZE);
-    KMM_ASSERT(large_arena_base);
-
+    large_arena = buddy_allocator_init(params, metadata);
+    large_arena_base = base;
+    large_arena_initialized = true;
     return RES_SUCCESS;
 }
 
 void *allocate_memory(size_t size)
 {
+    if (!allocator_initialized)
+    {
+        return NULL;
+    }
+
     if (size > LARGE_ALLOCATION_MAX)
     {
         LOG_ERROR("allocation size out of bounds: %lld", size);
@@ -409,6 +458,10 @@ void *allocate_memory(size_t size)
 
     if (size >= LARGE_ALLOCATION_THRESHOLD)
     {
+        if (initialize_large_arena() < 0)
+        {
+            return NULL;
+        }
         buddy_t buddy = buddy_alloc(large_arena, size);
         if (buddy.size >= size)
         {
@@ -421,7 +474,7 @@ void *allocate_memory(size_t size)
     uint32_t current_arena;
     buddy_t buddy = {0, 0};
 
-    for (current_arena = last_arena; current_arena < num_buddy_allocators; current_arena++)
+    for (current_arena = 0; current_arena < num_buddy_allocators; current_arena++)
     {
         buddy = buddy_alloc(buddy_arenas[current_arena], size);
         if (buddy.size >= size)
@@ -449,12 +502,18 @@ void *allocate_memory(size_t size)
 
     uint64_t metadata_size = get_buddy_allocator_metadata_size(params);
     void *metadata = request_memory((metadata_size + PAGE_SIZE - 1) / PAGE_SIZE);
-    KMM_ASSERT(metadata);
+    if (!metadata)
+    {
+        return NULL;
+    }
 
     uint32_t new_arena = num_buddy_allocators;
     buddy_arenas[new_arena] = buddy_allocator_init(params, metadata);
     buddy_arena_bases[new_arena] = request_memory((BUDDY_ALLOCATOR_ARENA_SIZE + PAGE_SIZE - 1) / PAGE_SIZE);
-    KMM_ASSERT(buddy_arena_bases[new_arena]);
+    if (!buddy_arena_bases[new_arena])
+    {
+        return NULL;
+    }
     num_buddy_allocators++;
 
     buddy = buddy_alloc(buddy_arenas[new_arena], size);
@@ -463,8 +522,7 @@ void *allocate_memory(size_t size)
         last_arena = new_arena;
         return (void *)(buddy.offset + (uintptr_t)buddy_arena_bases[new_arena]);
     }
-
-    LOG_ERROR("kmm failure");
+    return NULL;
 }
 
 size_t free_memory(void *ptr)
@@ -474,7 +532,7 @@ size_t free_memory(void *ptr)
         return 0;
     }
 
-    if ((uintptr_t)ptr >= (uintptr_t)large_arena_base &&
+    if (large_arena_initialized && (uintptr_t)ptr >= (uintptr_t)large_arena_base &&
         (uintptr_t)ptr < (uintptr_t)large_arena_base + LARGE_ALLOCATION_MAX)
     {
         uint64_t offset = (uintptr_t)ptr - (uintptr_t)large_arena_base;
@@ -511,7 +569,7 @@ size_t ptr_get_size(void *ptr)
         return 0;
     }
 
-    if ((uintptr_t)ptr >= (uintptr_t)large_arena_base &&
+    if (large_arena_initialized && (uintptr_t)ptr >= (uintptr_t)large_arena_base &&
         (uintptr_t)ptr < (uintptr_t)large_arena_base + LARGE_ALLOCATION_MAX)
     {
         uint64_t offset = (uintptr_t)ptr - (uintptr_t)large_arena_base;
@@ -537,7 +595,6 @@ size_t ptr_get_size(void *ptr)
         }
     }
 
-    KMM_ASSERT(0);
     return 0;
 }
 
@@ -563,8 +620,26 @@ void *krealloc(void *p, size_t s)
         return kmalloc(s);
     }
 
-    void *res = kmalloc(s);
     size_t old = ptr_get_size(p);
+    if (old == 0)
+    {
+        return NULL;
+    }
+    if (s == 0)
+    {
+        kfree(p);
+        return NULL;
+    }
+    if (s <= old)
+    {
+        return p;
+    }
+
+    void *res = kmalloc(s);
+    if (!res)
+    {
+        return NULL;
+    }
     size_t min = old < s ? old : s;
     memcpy(res, p, min);
     kfree(p);

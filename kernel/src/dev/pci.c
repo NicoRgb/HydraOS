@@ -196,7 +196,11 @@ pci_device_t *pci_get_device(uint64_t id)
 
 void pci_enable_device(pci_device_t *dev)
 {
+    if (!dev)
+    {
+        return;
+    }
     uint16_t cmd = pci_read_word(dev->bus, dev->device, dev->function, 0x04);
-    cmd |= (1 << 1) | (1 << 2); // Enable Memory Space and Bus Master
+    cmd |= (1 << 0) | (1 << 1) | (1 << 2); // Enable I/O, memory space and bus mastering.
     pci_write_word(dev->bus, dev->device, dev->function, 0x04, cmd);
 }

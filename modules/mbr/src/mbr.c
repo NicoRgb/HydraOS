@@ -1,19 +1,13 @@
 #include <mbr.h>
 #include <kernel/kmm.h>
+#include <kernel/string.h>
 
 typedef struct
 {
     uint8_t bootable;
-
-    uint8_t start_head;
-    uint8_t start_sector : 6;
-    uint16_t start_cylinder : 10;
-
-    uint8_t parititon_type;
-
-    uint8_t end_head;
-    uint8_t end_sector : 6;
-    uint16_t end_cylinder : 10;
+    uint8_t start_chs[3];
+    uint8_t partition_type;
+    uint8_t end_chs[3];
 
     uint32_t start_lba;
     uint32_t length;
@@ -30,7 +24,7 @@ typedef struct
 
 void *mbr_init(device_t *bdev)
 {
-    if (!bdev)
+    if (!bdev || bdev->block_size < sizeof(master_boot_record_t))
     {
         return NULL;
     }
@@ -41,10 +35,20 @@ void *mbr_init(device_t *bdev)
         return NULL;
     }
 
-    if (device_read_block(0, (uint8_t *)mbr, bdev) < 0)
+    uint8_t *sector = kmalloc(bdev->block_size);
+    if (!sector)
     {
+        kfree(mbr);
         return NULL;
     }
+    if (device_read_block(0, sector, bdev) < 0)
+    {
+        kfree(sector);
+        kfree(mbr);
+        return NULL;
+    }
+    memcpy(mbr, sector, sizeof(*mbr));
+    kfree(sector);
 
     return (void *)mbr;
 }
@@ -63,13 +67,25 @@ int mbr_free(device_t *bdev, void *mbr_data)
 
 int mbr_test(device_t *bdev)
 {
-    master_boot_record_t mbr;
-    if (device_read_block(0, (uint8_t *)&mbr, bdev) < 0)
+    if (!bdev || bdev->block_size < sizeof(master_boot_record_t))
     {
         return -RES_ETEST;
     }
+    uint8_t *sector = kmalloc(bdev->block_size);
+    if (!sector)
+    {
+        return -RES_NOMEM;
+    }
+    if (device_read_block(0, sector, bdev) < 0)
+    {
+        kfree(sector);
+        return -RES_ETEST;
+    }
 
-    if (mbr.magic_number != 0xAA55)
+    uint16_t signature;
+    memcpy(&signature, sector + 510, sizeof(signature));
+    kfree(sector);
+    if (signature != 0xAA55)
     {
         return -RES_ETEST;
     }
@@ -85,13 +101,22 @@ int mbr_get(uint8_t index, void *mbr_data, virtual_blockdev_t *vbdev)
     }
 
     master_boot_record_t *mbr = (master_boot_record_t *)mbr_data;
-    if (index >= 4 || mbr->primary_partitions[index].parititon_type == 0x00)
+    if (index >= 4 || mbr->primary_partitions[index].partition_type == 0x00)
     {
         return -RES_EUNKNOWN;
     }
 
-    vbdev->lba_offset = (size_t)mbr->primary_partitions[index].start_lba;
-    vbdev->type = (uint32_t)(size_t)mbr->primary_partitions[index].parititon_type;
+    uint64_t start = mbr->primary_partitions[index].start_lba;
+    uint64_t length = mbr->primary_partitions[index].length;
+    if (length == 0 || start >= vbdev->bdev->num_blocks ||
+        length > vbdev->bdev->num_blocks - start || start > SIZE_MAX || length > SIZE_MAX)
+    {
+        return -RES_EUNKNOWN;
+    }
+
+    vbdev->lba_offset = (size_t)start;
+    vbdev->num_blocks = (size_t)length;
+    vbdev->type = mbr->primary_partitions[index].partition_type;
     vbdev->index = index;
 
     return 0;

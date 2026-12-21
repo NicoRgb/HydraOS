@@ -38,7 +38,7 @@ char *path_join(const char *path1, const char *path2)
         strcat(result, "/");
     }
 
-    if (path1[len1 - 1] == '/' && path2[0] == '/')
+    if (len1 > 0 && path1[len1 - 1] == '/' && path2[0] == '/')
     {
         strcat(result, path2 + 1);
     }
@@ -285,7 +285,8 @@ int vfs_mount_blockdev(virtual_blockdev_t *vbdev, const char *path)
     filesystem_t *fs = NULL;
     for (size_t i = 0; i < cvector_size(filesystems); i++)
     {
-        if (filesystems[i]->fs_test(vbdev) == 0)
+        if (filesystems[i] && filesystems[i]->fs_test && filesystems[i]->fs_init &&
+            filesystems[i]->fs_test(vbdev) == 0)
         {
             fs = filesystems[i];
             break;
@@ -308,12 +309,30 @@ int vfs_mount_blockdev(virtual_blockdev_t *vbdev, const char *path)
     mount->vbdev = vbdev;
     mount->fs = fs;
     mount->fs_data = fs->fs_init(vbdev);
+    if (!mount->fs_data)
+    {
+        kfree(mount);
+        return -RES_EUNKNOWN;
+    }
 
-    return vfs_mount(mount, path);
+    int status = vfs_mount(mount, path);
+    if (status < 0)
+    {
+        if (fs->fs_free)
+        {
+            fs->fs_free(vbdev, mount->fs_data);
+        }
+        kfree(mount);
+    }
+    return status;
 }
 
 int vfs_mount_filesystem(filesystem_t *fs, const char *path)
 {
+    if (!fs || !fs->fs_init)
+    {
+        return -RES_INVARG;
+    }
     if (!root && !is_path_root(path))
     {
         return -RES_EUNKNOWN;
@@ -335,7 +354,16 @@ int vfs_mount_filesystem(filesystem_t *fs, const char *path)
     mount->fs = fs;
     mount->fs_data = fs->fs_init(NULL);
 
-    return vfs_mount(mount, path);
+    int status = vfs_mount(mount, path);
+    if (status < 0)
+    {
+        if (fs->fs_free)
+        {
+            fs->fs_free(NULL, mount->fs_data);
+        }
+        kfree(mount);
+    }
+    return status;
 }
 
 typedef struct
@@ -441,36 +469,55 @@ char *vfs_get_mount_path(mount_node_t *mount)
     mount_node_t *current = mount;
     while (current)
     {
+        if (segment_count == MAX_PATH)
+        {
+            return NULL;
+        }
         segments[segment_count++] = current->path;
         current = current->parent;
     }
 
-    size_t total_length = 1;
-    for (size_t i = segment_count; i-- > 0;)
+    size_t total_length = 2; // leading slash and trailing NUL
+    size_t path_segments = 0;
+    for (size_t i = 0; i + 1 < segment_count; i++)
     {
-        if (segments[i][0] != '\0')
+        size_t segment_length = strlen(segments[i]);
+        if (segment_length == 0 || (segment_length == 1 && segments[i][0] == '/'))
         {
-            total_length += strlen(segments[i]);
+            continue;
         }
+        size_t separator_length = path_segments != 0;
+        if (segment_length > SIZE_MAX - total_length - separator_length)
+        {
+            return NULL;
+        }
+        total_length += segment_length + separator_length;
+        path_segments++;
     }
 
-    char *full_path = kmalloc(total_length + 1);
+    char *full_path = kmalloc(total_length);
     if (!full_path)
     {
         return NULL;
     }
 
-    full_path[0] = '\0';
-
-    for (size_t i = segment_count; i-- > 0;)
+    size_t offset = 0;
+    full_path[offset++] = '/';
+    for (size_t i = segment_count - 1; i-- > 0;)
     {
-        if (segments[i][0] != '\0')
+        size_t segment_length = strlen(segments[i]);
+        if (segment_length == 0 || (segment_length == 1 && segments[i][0] == '/'))
         {
-            strcat(full_path, segments[i]);
-            if (i != 0)
-                strcat(full_path, "/");
+            continue;
         }
+        if (offset > 1)
+        {
+            full_path[offset++] = '/';
+        }
+        memcpy(full_path + offset, segments[i], segment_length);
+        offset += segment_length;
     }
+    full_path[offset] = '\0';
 
     return full_path;
 }
@@ -488,6 +535,10 @@ stream_t *vfs_open(const char *path, uint8_t action)
         return NULL;
     }
 
+    if (!mount_resolve.mount->fs || !mount_resolve.mount->fs->fs_open)
+    {
+        return NULL;
+    }
     stream_t *stream = mount_resolve.mount->fs->fs_open(mount_resolve.local_path, action, mount_resolve.mount);
     if (!stream)
     {
@@ -504,6 +555,10 @@ int vfs_close(stream_t *stream)
         return -RES_INVARG;
     }
 
+    if (!stream->mount->fs || !stream->mount->fs->fs_close)
+    {
+        return -RES_UNAVAILABLE;
+    }
     return stream->mount->fs->fs_close(stream);
 }
 
@@ -514,6 +569,10 @@ int vfs_read(stream_t *stream, size_t size, uint8_t *buf)
         return -RES_INVARG;
     }
 
+    if (!stream->mount->fs || !stream->mount->fs->fs_read)
+    {
+        return -RES_UNAVAILABLE;
+    }
     return stream->mount->fs->fs_read(stream, size, buf);
 }
 
@@ -524,6 +583,10 @@ int vfs_write(stream_t *stream, size_t size, const uint8_t *buf)
         return -RES_INVARG;
     }
 
+    if (!stream->mount->fs || !stream->mount->fs->fs_write)
+    {
+        return -RES_UNAVAILABLE;
+    }
     return stream->mount->fs->fs_write(stream, size, buf);
 }
 
@@ -539,10 +602,22 @@ int vfs_readdir(stream_t *stream, int index, dirent_t *dirent)
     {
         return -RES_NOMEM;
     }
-    strcpy(dirent->path, mount_path);
+    size_t prefix_length = strlen(mount_path);
+    if (prefix_length >= sizeof(dirent->path))
+    {
+        kfree(mount_path);
+        return -RES_OVERFLOW;
+    }
+    memcpy(dirent->path, mount_path, prefix_length + 1);
     kfree(mount_path);
 
-    int status = stream->mount->fs->fs_readdir(stream, index, (char *)((uintptr_t)dirent->path + strlen(dirent->path)));
+    if (!stream->mount->fs || !stream->mount->fs->fs_readdir)
+    {
+        return -RES_UNAVAILABLE;
+    }
+    int status = stream->mount->fs->fs_readdir(stream, index,
+                                               dirent->path + prefix_length,
+                                               sizeof(dirent->path) - prefix_length);
     if (status < 0)
     {
         return status;
@@ -558,6 +633,10 @@ int vfs_delete(stream_t *stream)
         return -RES_INVARG;
     }
 
+    if (!stream->mount->fs || !stream->mount->fs->fs_delete)
+    {
+        return -RES_UNAVAILABLE;
+    }
     return stream->mount->fs->fs_delete(stream);
 }
 

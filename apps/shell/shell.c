@@ -34,6 +34,17 @@ char *shell_getline(char *line)
             continue;
         }
 
+        if (ascii == '\b' || ascii == 0x7F)
+        {
+            if (size > 0)
+            {
+                size--;
+                line[size] = '\0';
+                fputs("\b \b", stdout);
+            }
+            continue;
+        }
+
         fputc(ascii, stdout);
 
         if (ascii == '\n')
