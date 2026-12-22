@@ -45,6 +45,7 @@ static int load_font(const char *path, canvas_font_t *font, uint8_t **font_data)
 typedef struct
 {
     char c;
+    uint8_t style;
 } terminal_cell_t;
 
 typedef struct
@@ -56,7 +57,21 @@ typedef struct
 
     uint32_t cursor_x, cursor_y;
     bool dirty;
+    ansi_state_t ansi;
 } terminal_t;
+
+static uint32_t ansi_rgb(uint8_t color)
+{
+    static const uint8_t palette[16][3] = {
+        {0, 0, 0}, {0, 0, 170}, {0, 170, 0}, {0, 170, 170},
+        {170, 0, 0}, {170, 0, 170}, {170, 85, 0}, {170, 170, 170},
+        {85, 85, 85}, {85, 85, 255}, {85, 255, 85}, {85, 255, 255},
+        {255, 85, 85}, {255, 85, 255}, {255, 255, 85}, {255, 255, 255}
+    };
+    color &= 0x0F;
+    return 0xFF000000U | ((uint32_t)palette[color][0] << 16) |
+           ((uint32_t)palette[color][1] << 8) | palette[color][2];
+}
 
 int create_terminal(terminal_t *terminal, uint32_t width, uint32_t height)
 {
@@ -65,6 +80,7 @@ int create_terminal(terminal_t *terminal, uint32_t width, uint32_t height)
     terminal->height = height;
     terminal->cursor_x = terminal->cursor_y = 0;
     terminal->dirty = true;
+    terminal->ansi = ansi_init();
 
     terminal->cells = malloc(sizeof(terminal_cell_t) * width * height);
     if (!terminal->cells)
@@ -78,8 +94,8 @@ int create_terminal(terminal_t *terminal, uint32_t width, uint32_t height)
     {
         for (uint32_t x = 0; x < width; x++)
         {
-            terminal->cells[(y * width) + x].c = ' ';
-            terminal->last_cells[(y * width) + x].c = ' ';
+            terminal->cells[(y * width) + x] = (terminal_cell_t){' ', terminal->ansi.style};
+            terminal->last_cells[(y * width) + x] = (terminal_cell_t){'\0', 0};
         }
     }
 
@@ -100,8 +116,11 @@ int terminal_write(terminal_t *terminal, const char *str, size_t count)
 
     for (size_t i = 0; i < count; i++)
     {
-        if (str[i] == '\r') continue;
-        if (str[i] == '\b' || (uint8_t)str[i] == 0x7f)
+        color_char_t parsed = ansi_process(&terminal->ansi, str[i]);
+        if (!parsed.ascii) continue;
+        char c = (char)parsed.ascii;
+        if (c == '\r') continue;
+        if (c == '\b' || (uint8_t)c == 0x7f)
         {
             if (terminal->cursor_x)
             {
@@ -110,7 +129,7 @@ int terminal_write(terminal_t *terminal, const char *str, size_t count)
             }
             continue;
         }
-        if (str[i] == '\n')
+        if (c == '\n')
         {
             terminal->cursor_x = 0;
             terminal->cursor_y++;
@@ -124,7 +143,7 @@ int terminal_write(terminal_t *terminal, const char *str, size_t count)
             if (terminal->cursor_y >= terminal->height) terminal->cursor_y = terminal->height - 1;
         }
 
-        terminal->cells[(terminal->cursor_y * terminal->width) + terminal->cursor_x++].c = str[i];
+        terminal->cells[(terminal->cursor_y * terminal->width) + terminal->cursor_x++] = (terminal_cell_t){c, parsed.style};
     }
 
     return 0;
@@ -235,10 +254,16 @@ static void draw_terminal(const video_rect_t *screen, const canvas_font_t *font,
     {
         for (uint32_t x = 0; x < terminal->width; x++)
         {
-            char character = terminal->cells[(y * terminal->width) + x].c;
-            char old_character = terminal->last_cells[(y * terminal->width) + x].c;
-            if (character != old_character && character != ' ')
-                canvas_draw_character(font, x * font->width, y * font->height, character, 0xFFFFFFFF, 1);
+            terminal_cell_t *cell = &terminal->cells[y * terminal->width + x];
+            terminal_cell_t *old = &terminal->last_cells[y * terminal->width + x];
+            if (cell->c != old->c || cell->style != old->style)
+            {
+                canvas_draw_rect(x * font->width, y * font->height, font->width, font->height,
+                                 ansi_rgb((cell->style >> 4) & 0x0F));
+                if (cell->c != ' ')
+                    canvas_draw_character(font, x * font->width, y * font->height, (uint8_t)cell->c,
+                                          ansi_rgb(cell->style & 0x0F), 1);
+            }
         }
     }
 
