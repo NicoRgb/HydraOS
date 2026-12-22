@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
+#include <string.h>
 #include <ansi.h>
 #include <assert.h>
 
@@ -51,8 +52,10 @@ typedef struct
     uint32_t width;
     uint32_t height;
     terminal_cell_t *cells;
+    terminal_cell_t *last_cells;
 
     uint32_t cursor_x, cursor_y;
+    bool dirty;
 } terminal_t;
 
 int create_terminal(terminal_t *terminal, uint32_t width, uint32_t height)
@@ -61,9 +64,14 @@ int create_terminal(terminal_t *terminal, uint32_t width, uint32_t height)
     terminal->width = width;
     terminal->height = height;
     terminal->cursor_x = terminal->cursor_y = 0;
+    terminal->dirty = true;
 
     terminal->cells = malloc(sizeof(terminal_cell_t) * width * height);
     if (!terminal->cells)
+        return -1;
+
+    terminal->last_cells = malloc(sizeof(terminal_cell_t) * width * height);
+    if (!terminal->last_cells)
         return -1;
     
     for (uint32_t y = 0; y < height; y++)
@@ -71,6 +79,7 @@ int create_terminal(terminal_t *terminal, uint32_t width, uint32_t height)
         for (uint32_t x = 0; x < width; x++)
         {
             terminal->cells[(y * width) + x].c = ' ';
+            terminal->last_cells[(y * width) + x].c = ' ';
         }
     }
 
@@ -81,11 +90,14 @@ int free_terminal(terminal_t *terminal)
 {
     assert(terminal);
     free(terminal->cells);
+    free(terminal->last_cells);
 }
 
 int terminal_write(terminal_t *terminal, const char *str, size_t count)
 {
     assert(terminal);
+    terminal->dirty = true;
+
     for (size_t i = 0; i < count; i++)
     {
         if (str[i] == '\r') continue;
@@ -215,7 +227,6 @@ int process_shell(shell_process_t *shell, terminal_t *terminal)
 
 static void draw_terminal(const video_rect_t *screen, const canvas_font_t *font, terminal_t *terminal)
 {
-    canvas_fill(0xFF000000);
     //canvas_draw_round_rect_outline(0, 0, terminal->width * font->width, terminal->height * font->height, 18, 10, 0xFFFFFFFF);
 
     for (uint32_t y = 0; y < terminal->height; y++)
@@ -223,9 +234,13 @@ static void draw_terminal(const video_rect_t *screen, const canvas_font_t *font,
         for (uint32_t x = 0; x < terminal->width; x++)
         {
             char character = terminal->cells[(y * terminal->width) + x].c;
-            canvas_draw_character(font, x * font->width, y * font->height, character, 0xFFFFFFFF, 1);
+            char old_character = terminal->last_cells[(y * terminal->width) + x].c;
+            if (character != old_character && character != ' ')
+                canvas_draw_character(font, x * font->width, y * font->height, character, 0xFFFFFFFF, 1);
         }
     }
+
+    memcpy((char *)terminal->last_cells, (const char *)terminal->cells, sizeof(terminal_cell_t) * terminal->width * terminal->height);
 }
 
 #define TERMINAL_WIDTH 64
@@ -277,6 +292,8 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    canvas_fill(0xFF000000);
+
     canvas_font_t font = {0};
     uint8_t *font_data = NULL;
     if (load_font("/resources/zap-light32.psf", &font, &font_data) < 0)
@@ -293,10 +310,16 @@ int main(int argc, char **argv)
     {
         if (process_shell(&shell, &terminal) < 0)
             break;
-        draw_terminal(&rect, &font, &terminal);
 
-        if (update_display(fb, &rect) < 0)
-            fputs("terminal: display update failed\n", stdout);
+        if (terminal.dirty)
+        {
+            draw_terminal(&rect, &font, &terminal);
+
+            if (update_display(fb, &rect) < 0)
+                fputs("terminal: display update failed\n", stdout);
+
+            terminal.dirty = false;
+        }
 
         shell_alive = shell_is_alive(&shell);
     }
