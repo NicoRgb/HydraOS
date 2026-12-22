@@ -221,6 +221,8 @@ int process_shell(shell_process_t *shell, terminal_t *terminal)
 
     if (count > 0)
         terminal_write(terminal, output, count);
+    else if (input_count == 0)
+        syscall_suspend();
 
     return 0;
 }

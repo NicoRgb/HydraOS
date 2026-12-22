@@ -34,6 +34,7 @@ char *shell_getline(char *line)
         int input = fgetc(stdin);
         if (input < 0 || input == 0)
         {
+            syscall_suspend();
             continue;
         }
         char ascii = (char)input;

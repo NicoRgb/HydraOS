@@ -48,7 +48,7 @@ int main(void)
     while (1)
     {
         int64_t pid = start_shell();
-        while (syscall_ping(pid) == pid);
+        while (syscall_ping(pid) == pid) syscall_suspend();
 
         fputs("SYSINIT -- INFO -- STARTING NEW SHELL\n", stdout);
     }

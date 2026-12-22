@@ -422,6 +422,12 @@ int64_t syscall_getcwd(process_t *proc, int64_t _buffer, int64_t _size, int64_t,
     return status < 0 ? status : (int64_t)(length - 1);
 }
 
+int64_t syscall_suspend(process_t *proc, int64_t _buffer, int64_t _size, int64_t, int64_t, int64_t, int64_t, task_state_t *)
+{
+    execute_next_other_process(proc);
+    return 0;
+}
+
 int64_t syscall_handler(uint64_t num, int64_t arg0, int64_t arg1, int64_t arg2, int64_t arg3, int64_t arg4, int64_t arg5, task_state_t *state)
 {
     if (pml4_switch(kernel_pml4) < 0)
@@ -495,6 +501,9 @@ int64_t syscall_handler(uint64_t num, int64_t arg0, int64_t arg1, int64_t arg2, 
         break;
     case 16:
         res = syscall_tty_set_mode(proc, arg0, arg1, arg2, arg3, arg4, arg5, state);
+        break;
+    case 17:
+        res = syscall_suspend(proc, arg0, arg1, arg2, arg3, arg4, arg5, state);
         break;
 
     default:

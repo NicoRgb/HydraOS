@@ -614,6 +614,37 @@ int process_unregister(process_t *proc)
 
 void task_execute(uint64_t rip, uint64_t rsp, uint64_t eflags, task_state_t *state);
 
+static int execute_process(process_t *proc)
+{
+    if (!proc || !proc->pml4) return -RES_INVARG;
+    current_proc = proc;
+    task_state_t state = proc->task.state;
+    int status = pml4_switch(proc->pml4);
+    if (status < 0)
+    {
+        return status;
+    }
+
+    // TODO: execute global constructors
+    task_execute(state.rip, state.rsp, 0x202, &state);
+
+    return 0; // never executed
+}
+
+int execute_next_other_process(process_t *proc)
+{
+    if (!proc_head) return proc ? execute_process(proc) : -RES_CORRUPT;
+
+    process_t *start = current_proc && current_proc->next ? current_proc->next : proc_head;
+    for (process_t *candidate = start; candidate; candidate = candidate->next)
+        if (candidate != proc) return execute_process(candidate);
+
+    for (process_t *candidate = proc_head; candidate && candidate != start; candidate = candidate->next)
+        if (candidate != proc) return execute_process(candidate);
+
+    return proc ? execute_process(proc) : execute_next_process();
+}
+
 int execute_next_process(void)
 {
     if (!proc_head)
@@ -634,18 +665,7 @@ int execute_next_process(void)
         }
     }
 
-    task_state_t state = current_proc->task.state; // needs to be copied because proc is allocated and not mapped in processes pml4
-
-    int status = pml4_switch(current_proc->pml4);
-    if (status < 0)
-    {
-        return status;
-    }
-
-    // TODO: execute global constructors
-    task_execute(state.rip, state.rsp, 0x202, &state);
-
-    return 0; // never executed
+    return execute_process(current_proc);
 }
 
 process_t *get_current_process(void)
