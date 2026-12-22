@@ -90,10 +90,32 @@ int devfs_mount_device(device_t *dev)
 
 stream_t *devfs_open(const char *path, uint8_t action, mount_node_t *mount)
 {
+    while (path && *path == '/') path++;
+    if (strcmp(path, "tty0") == 0)
+    {
+        device_t *input = NULL, *output = NULL;
+        for (size_t i = 0; i < cvector_size(mounted_devices); i++)
+        {
+            if (mounted_devices[i].dev->type == DEVICE_INPUT && !input) input = mounted_devices[i].dev;
+            if (mounted_devices[i].dev->type == DEVICE_CHAR)
+            {
+                device_t *candidate = mounted_devices[i].dev;
+                if (!output) output = candidate;
+                /* char0 is usually the E9 debug device; prefer VGA for the TTY. */
+                if (candidate->driver && candidate->driver->driver_name &&
+                    strcmp(candidate->driver->driver_name, "VGA Compatability Mode Output") == 0)
+                {
+                    output = candidate;
+                    break;
+                }
+            }
+        }
+        return stream_create_tty(input, output, mount);
+    }
     for (size_t i = 0; i < cvector_size(mounted_devices); i++)
     {
         // TODO: again, multiple slashes
-        if (strcmp((const char *)((uintptr_t)path + 1), mounted_devices[i].name) == 0)
+        if (strcmp(path, mounted_devices[i].name) == 0)
         {
             return stream_create_driver(0, mounted_devices[i].dev, mount);
         }

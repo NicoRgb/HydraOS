@@ -86,3 +86,8 @@ int64_t syscall_getcwd(char *buffer, size_t size)
 {
     return syscall(_SYSCALL_GETCWD, (uint64_t)buffer, size, 0, 0, 0, 0);
 }
+
+int64_t syscall_tty_set_mode(uint64_t stream, uint32_t mode)
+{
+    return syscall(_SYSCALL_TTY_SET_MODE, stream, mode, 0, 0, 0, 0);
+}

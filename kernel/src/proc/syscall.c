@@ -271,6 +271,12 @@ int64_t syscall_alloc(process_t *proc, int64_t, int64_t, int64_t, int64_t, int64
     return (int64_t)process_allocate_page(proc);
 }
 
+int64_t syscall_tty_set_mode(process_t *proc, int64_t stream, int64_t mode, int64_t, int64_t, int64_t, int64_t, task_state_t *)
+{
+    if (!proc || stream < 0 || stream >= PROCESS_MAX_STREAMS || !proc->streams[stream]) return -RES_INVARG;
+    return tty_set_mode(proc->streams[stream], (uint32_t)mode);
+}
+
 int64_t syscall_open(process_t *proc, int64_t _path, int64_t _open_actions, int64_t, int64_t, int64_t, int64_t, task_state_t *)
 {
     if (!proc || _path <= 0 || _open_actions < 0 || _open_actions > UINT8_MAX) return -RES_INVARG;
@@ -486,6 +492,9 @@ int64_t syscall_handler(uint64_t num, int64_t arg0, int64_t arg1, int64_t arg2, 
         break;
     case 15:
         res = syscall_getcwd(proc, arg0, arg1, arg2, arg3, arg4, arg5, state);
+        break;
+    case 16:
+        res = syscall_tty_set_mode(proc, arg0, arg1, arg2, arg3, arg4, arg5, state);
         break;
 
     default:

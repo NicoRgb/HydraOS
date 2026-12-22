@@ -12,6 +12,13 @@ static const size_t NUM_COLS = 80;
 static const size_t NUM_ROWS = 25;
 static uint16_t *vga_char_mem = (uint16_t *)0xB8000;
 
+void vga_clear_screen(void)
+{
+    col = 0;
+    row = 0;
+    for (size_t i = 0; i < NUM_COLS * NUM_ROWS; i++) vga_char_mem[i] = 0x0720;
+}
+
 static void vga_newline(uint8_t color)
 {
     col = 0;

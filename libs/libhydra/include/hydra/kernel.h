@@ -18,6 +18,9 @@
 #define _SYSCALL_LSEEK 13
 #define _SYSCALL_CHDIR 14
 #define _SYSCALL_GETCWD 15
+#define _SYSCALL_TTY_SET_MODE 16
+#define TTY_MODE_CANONICAL 1U
+#define TTY_MODE_ECHO 2U
 
 #define RES_SUCCESS 0
 #define RES_INVARG 1
@@ -61,5 +64,6 @@ int64_t syscall_pipe(void);
 int64_t syscall_lseek(uint64_t stream, size_t offset, int action);
 int64_t syscall_chdir(const char *path);
 int64_t syscall_getcwd(char *buffer, size_t size);
+int64_t syscall_tty_set_mode(uint64_t stream, uint32_t mode);
 
 #endif

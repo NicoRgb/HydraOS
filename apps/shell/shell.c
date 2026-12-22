@@ -14,7 +14,7 @@
 
 int shell_help(char **args)
 {
-    fputs("Hydra Shell: builtins are cd, pwd, help, and exit\n", stdout);
+    fputs(ANSI_BOLD ANSI_CYAN "Hydra Shell" ANSI_RESET "  " ANSI_GRAY "builtins: cd, pwd, help, exit" ANSI_RESET "\n", stdout);
     return 0;
 }
 
@@ -44,18 +44,14 @@ char *shell_getline(char *line)
             {
                 size--;
                 line[size] = '\0';
-                fputs("\b \b", stdout);
             }
             continue;
         }
 
         if (ascii == '\r' || ascii == '\n')
         {
-            fputc('\n', stdout);
             break;
         }
-
-        fputc(ascii, stdout);
 
         line[size++] = ascii;
     }
@@ -101,14 +97,14 @@ int shell_launch(char **args)
         const char *path_env = getenv("PATH");
         if (!path_env)
         {
-            fprintf(stderr, "shell: PATH variable is not set\n");
+            fprintf(stderr, ANSI_RED "shell: PATH variable is not set" ANSI_RESET "\n");
             return 1;
         }
 
         char *path_copy = strdup(path_env);
         if (!path_copy)
         {
-            fputs("shell: allocation failure\n", stderr);
+            fputs(ANSI_RED "shell: allocation failure" ANSI_RESET "\n", stderr);
             return 1;
         }
 
@@ -151,20 +147,20 @@ int shell_launch(char **args)
     if (!path)
     {
         const char *path_env = getenv("PATH");
-        fprintf(stderr, "shell: command '%s' not found (PATH=%s)\n", args[0], path_env ? path_env : "<unset>");
+        fprintf(stderr, ANSI_RED "shell: command '%s' not found" ANSI_RESET " (PATH=%s)\n", args[0], path_env ? path_env : "<unset>");
         return 1;
     }
 
     int fd = syscall_pipe();
     if (fd < 0)
     {
-        fputs("shell: failed to create output pipe\n", stderr);
+        fputs(ANSI_RED "shell: failed to create output pipe" ANSI_RESET "\n", stderr);
     }
 
     int64_t pid = syscall_fork();
     if (pid < 0)
     {
-        fputs("shell: failed to fork process\n", stderr);
+        fputs(ANSI_RED "shell: failed to fork process" ANSI_RESET "\n", stderr);
         free(path);
         syscall_exit(1);
     }
@@ -258,7 +254,7 @@ static int shell_execute(char **args)
     {
         if (!args[1] || chdir(args[1]) < 0)
         {
-            fputs("cd: unable to change directory\n", stderr);
+            fputs(ANSI_RED "cd: unable to change directory" ANSI_RESET "\n", stderr);
             return 1;
         }
         return 0;
@@ -268,7 +264,7 @@ static int shell_execute(char **args)
         char cwd[128];
         if (!getcwd(cwd, sizeof(cwd)))
         {
-            fputs("pwd: unable to get current directory\n", stderr);
+            fputs(ANSI_RED "pwd: unable to get current directory" ANSI_RESET "\n", stderr);
             return 1;
         }
         printf("%s\n", cwd);
@@ -284,14 +280,14 @@ static int interpret_program(const char *source)
     lexer_error_t lex_error;
     if (lexer_tokenize(source, &tokens, &lex_error) < 0)
     {
-        fprintf(stderr, "lexer error at %i:%i: %s\n", (int)lex_error.line, (int)lex_error.column, lex_error.message);
+        fprintf(stderr, ANSI_RED "lexer error" ANSI_RESET " at " ANSI_YELLOW "%i:%i" ANSI_RESET ": %s\n", (int)lex_error.line, (int)lex_error.column, lex_error.message);
         return 2;
     }
     parse_error_t parse_error;
     ast_node_t *program = parser_parse(&tokens, &parse_error);
     if (!program)
     {
-        fprintf(stderr, "syntax error at %i:%i: %s\n", (int)parse_error.line, (int)parse_error.column, parse_error.message);
+        fprintf(stderr, ANSI_RED "syntax error" ANSI_RESET " at " ANSI_YELLOW "%i:%i" ANSI_RESET ": %s\n", (int)parse_error.line, (int)parse_error.column, parse_error.message);
         lexer_tokens_free(&tokens);
         return 2;
     }
@@ -346,9 +342,9 @@ int main(void)
     {
         char cwd[128];
         if (getcwd(cwd, sizeof(cwd)))
-            printf("hydra:%s$ ", cwd);
+            printf(ANSI_BOLD ANSI_GREEN "hydra" ANSI_RESET ":" ANSI_CYAN "%s" ANSI_RESET "$ ", cwd);
         else
-            printf("hydra:?$ ");
+            printf(ANSI_BOLD ANSI_GREEN "hydra" ANSI_RESET ":?" ANSI_YELLOW "$ " ANSI_RESET);
         shell_loop();
     }
     return 0;

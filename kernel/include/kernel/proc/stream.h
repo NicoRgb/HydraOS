@@ -9,11 +9,13 @@ typedef enum
     STREAM_TYPE_NULL = 0,
     STREAM_TYPE_BIDIRECTIONAL = 1,
     STREAM_TYPE_FILE = 2,
-    STREAM_TYPE_DRIVER = 3
+    STREAM_TYPE_DRIVER = 3,
+    STREAM_TYPE_TTY = 4
 } stream_type_t;
 
 struct _file_node;
 struct _mount_node;
+struct tty_state;
 
 typedef struct
 {
@@ -46,12 +48,15 @@ typedef struct
         {
             device_t *device;
         };
+        struct { struct tty_state *tty; };
     };
 } stream_t;
 
 stream_t *stream_create_bidirectional(uint8_t flags);
 stream_t *stream_create_file(struct _file_node *node, struct _mount_node *mount);
 stream_t *stream_create_driver(uint8_t flags, device_t *device, struct _mount_node *mount);
+stream_t *stream_create_tty(device_t *input, device_t *output, struct _mount_node *mount);
+int tty_set_mode(stream_t *stream, uint32_t mode);
 
 void stream_free(stream_t *stream);
 

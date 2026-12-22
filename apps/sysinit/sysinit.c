@@ -34,9 +34,16 @@ int64_t start_shell(void)
 
 int main(void)
 {
-    _stdin = (uint64_t)fopen("/dev/input0", "r");
-    _stdout = (uint64_t)fopen("/dev/char1", "r");
-    _stderr = (uint64_t)fopen("/dev/char1", "r");
+    _stdin = (uint64_t)fopen("/dev/tty0", "r");
+    _stdout = (uint64_t)fopen("/dev/tty0", "r");
+    _stderr = (uint64_t)fopen("/dev/tty0", "r");
+    if (!_stdin || !_stdout || !_stderr)
+    {
+        /* Fall back to the original device streams if the TTY is unavailable. */
+        _stdin = (uint64_t)fopen("/dev/input0", "r");
+        _stdout = (uint64_t)fopen("/dev/char1", "r");
+        _stderr = (uint64_t)fopen("/dev/char1", "r");
+    }
 
     while (1)
     {
