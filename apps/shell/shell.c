@@ -188,24 +188,23 @@ int shell_launch(char **args)
 
     free(path);
 
-    char c = 0;
-    do
+    uint8_t output[128];
+    for (;;)
     {
-        c = fgetc((FILE *)(uintptr_t)(fd + 1));
-        if (c == 0)
+        int64_t count = syscall_read((uint64_t)fd, output, sizeof(output));
+        if (count < 0)
         {
+            fprintf(stderr, "shell: failed reading child output (%i)\n", (int)count);
+            break;
+        }
+        if (count > 0)
+        {
+            (void)fwrite((const char *)output, 1, (size_t)count, stdout);
             continue;
         }
-        
-        fputc(c, stdout);
-    }
-    while (syscall_ping(pid) == pid || c != 0);
 
-    c = fgetc((FILE *)(uintptr_t)(fd + 1));
-    while (c != 0)
-    {
-        fputc(c, stdout);
-        c = fgetc((FILE *)(uintptr_t)(fd + 1));
+        if (syscall_ping((uint64_t)pid) == pid) continue;
+        break;
     }
 
     syscall_close((uint64_t)fd);

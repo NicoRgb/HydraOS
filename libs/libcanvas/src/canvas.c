@@ -420,6 +420,25 @@ static uint32_t font_glyph(const canvas_font_t *font, uint32_t cp)
     return (uint32_t)'?';
 }
 
+uint32_t canvas_draw_character(const canvas_font_t *font, int x, int y, uint32_t codepoint,
+                               uint32_t color, uint32_t scale)
+{
+    if (!font || !font->glyphs || !font->width || !font->height || !font->glyph_size) return 0;
+    if (!scale) scale = 1;
+    if (scale > 16) scale = 16;
+
+    uint32_t index = font_glyph(font, codepoint);
+    if (index >= font->glyph_count) index = 0;
+    const uint8_t *glyph = font->glyphs + (size_t)index * font->glyph_size;
+    size_t row_bytes = ((size_t)font->width + 7) / 8;
+    for (uint32_t gy = 0; gy < font->height; gy++)
+        for (uint32_t gx = 0; gx < font->width; gx++)
+            if (glyph[(size_t)gy * row_bytes + gx / 8] & (0x80 >> (gx & 7)))
+                fill_rect_signed((int64_t)x + (int64_t)gx * scale,
+                                 (int64_t)y + (int64_t)gy * scale, scale, scale, color);
+    return font->width * scale;
+}
+
 uint32_t canvas_draw_text(const canvas_font_t *font, int x, int y, const char *text, uint32_t color, uint32_t scale)
 {
     if (!font || !font->glyphs || !text || !font->width || !font->height) return 0;
@@ -441,15 +460,7 @@ uint32_t canvas_draw_text(const canvas_font_t *font, int x, int y, const char *t
         }
         if (cp == '\r') continue;
         if (cp == '\t') { cursor_x += glyph_advance * 4; continue; }
-        uint32_t index = font_glyph(font, cp);
-        if (index >= font->glyph_count) index = 0;
-        const uint8_t *glyph = font->glyphs + (size_t)index * font->glyph_size;
-        size_t row_bytes = ((size_t)font->width + 7) / 8;
-        for (uint32_t gy = 0; gy < font->height; gy++)
-            for (uint32_t gx = 0; gx < font->width; gx++)
-                if (glyph[(size_t)gy * row_bytes + gx / 8] & (0x80 >> (gx & 7)))
-                    fill_rect_signed(cursor_x + (int64_t)gx * scale,
-                                     cursor_y + (int64_t)gy * scale, scale, scale, color);
+        canvas_draw_character(font, (int)cursor_x, (int)cursor_y, cp, color, scale);
         cursor_x += glyph_advance;
     }
     if (cursor_x - line_start_x > max_advance) max_advance = cursor_x - line_start_x;

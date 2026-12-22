@@ -237,7 +237,7 @@ def main() -> int:
     required = [
         ("bin", "sysinit", args.stage / "bin/sysinit"),
         ("bin", "shell", args.stage / "bin/shell"),
-        ("bin", "program", args.stage / "bin/program"),
+        ("bin", "terminal", args.stage / "bin/terminal"),
         ("resources", "logo.png", args.stage / "resources/logo.png"),
         ("resources", "zap-light32.psf", args.stage / "resources/zap-light32.psf"),
     ]

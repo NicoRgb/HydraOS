@@ -34,6 +34,7 @@ void canvas_fill_circle(int cx, int cy, int radius, uint32_t color);
 void canvas_draw_ellipse(int cx, int cy, int rx, int ry, uint32_t color);
 void canvas_fill_ellipse(int cx, int cy, int rx, int ry, uint32_t color);
 // Draws UTF-8 text with a PSF2 bitmap font. Scale zero is treated as one.
+uint32_t canvas_draw_character(const canvas_font_t *font, int x, int y, uint32_t codepoint, uint32_t color, uint32_t scale);
 uint32_t canvas_draw_text(const canvas_font_t *font, int x, int y, const char *text, uint32_t color, uint32_t scale);
 
 typedef struct
@@ -43,6 +44,9 @@ typedef struct
     int channels;
     uint32_t* pixels;
 } canvas_icon_t;
+
+canvas_icon_t load_png_from_file(const char *path);
+void free_image(canvas_icon_t *img);
 
 void canvas_draw_icon(uint32_t x, uint32_t y, canvas_icon_t *icon);
 void canvas_draw_icon_scaled(uint32_t x, uint32_t y, uint32_t new_width, uint32_t new_height, canvas_icon_t *icon);
