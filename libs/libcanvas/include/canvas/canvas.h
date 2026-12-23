@@ -36,6 +36,8 @@ void canvas_fill_ellipse(int cx, int cy, int rx, int ry, uint32_t color);
 // Draws UTF-8 text with a PSF2 bitmap font. Scale zero is treated as one.
 uint32_t canvas_draw_character(const canvas_font_t *font, int x, int y, uint32_t codepoint, uint32_t color, uint32_t scale);
 uint32_t canvas_draw_text(const canvas_font_t *font, int x, int y, const char *text, uint32_t color, uint32_t scale);
+uint32_t canvas_draw_character_scaled(const canvas_font_t *font, int x, int y, uint32_t codepoint, uint32_t color, float scale);
+uint32_t canvas_draw_text_scaled(const canvas_font_t *font, int x, int y, const char *text, uint32_t color, float scale);
 
 typedef struct
 {

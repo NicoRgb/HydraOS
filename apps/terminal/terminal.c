@@ -8,6 +8,14 @@
 #include <ansi.h>
 #include <assert.h>
 
+#define TERMINAL_WIDTH 155
+#define TERMINAL_HEIGHT 45
+#define TERMINAL_UI_SCALE 0.5
+#define TERMINAL_PIXELS(value) ((uint32_t)((float)(value) * TERMINAL_UI_SCALE + 0.999f))
+#define TERMINAL_LEFT (24U * TERMINAL_UI_SCALE)
+#define TERMINAL_TOP (110U * TERMINAL_UI_SCALE)
+#define TERMINAL_SHELL "/bin/shell"
+
 static int load_font(const char *path, canvas_font_t *font, uint8_t **font_data)
 {
     FILE *file = fopen(path, "rb");
@@ -258,22 +266,20 @@ static void draw_terminal(const video_rect_t *screen, const canvas_font_t *font,
             terminal_cell_t *old = &terminal->last_cells[y * terminal->width + x];
             if (cell->c != old->c || cell->style != old->style)
             {
-                canvas_draw_rect(x * font->width, y * font->height, font->width, font->height,
+                canvas_draw_rect(TERMINAL_LEFT + TERMINAL_PIXELS(x * font->width),
+                                 TERMINAL_TOP + TERMINAL_PIXELS(y * font->height),
+                                 TERMINAL_PIXELS(font->width), TERMINAL_PIXELS(font->height),
                                  ansi_rgb((cell->style >> 4) & 0x0F));
                 if (cell->c != ' ')
-                    canvas_draw_character(font, x * font->width, y * font->height, (uint8_t)cell->c,
-                                          ansi_rgb(cell->style & 0x0F), 1);
+                    canvas_draw_character_scaled(font, TERMINAL_LEFT + TERMINAL_PIXELS(x * font->width),
+                                                 TERMINAL_TOP + TERMINAL_PIXELS(y * font->height),
+                                                 (uint8_t)cell->c, ansi_rgb(cell->style & 0x0F), TERMINAL_UI_SCALE);
             }
         }
     }
 
     memcpy((char *)terminal->last_cells, (const char *)terminal->cells, sizeof(terminal_cell_t) * terminal->width * terminal->height);
 }
-
-#define TERMINAL_WIDTH 64
-#define TERMINAL_HEIGHT 16
-
-#define TERMINAL_SHELL "/bin/shell"
 
 int main(int argc, char **argv)
 {
@@ -331,6 +337,17 @@ int main(int argc, char **argv)
         fputs("terminal: failed to load font\n", stdout);
         return 1;
     }
+
+    uint32_t panel_width = TERMINAL_LEFT * 2 + TERMINAL_PIXELS(TERMINAL_WIDTH * font.width);
+    uint32_t panel_height = TERMINAL_TOP + TERMINAL_PIXELS(TERMINAL_HEIGHT * font.height) + TERMINAL_PIXELS(24);
+    canvas_draw_round_rect_outline(8, 8, panel_width, panel_height, TERMINAL_PIXELS(18), TERMINAL_PIXELS(2), 0xFF56718E);
+    canvas_icon_t logo = load_png_from_file("/resources/logo.png");
+    if (logo.pixels)
+        canvas_draw_icon_scaled(TERMINAL_PIXELS(26), TERMINAL_PIXELS(22),
+                                TERMINAL_PIXELS(48), TERMINAL_PIXELS(48), &logo);
+
+    canvas_draw_text_scaled(&font, TERMINAL_PIXELS(86), TERMINAL_PIXELS(12),
+                            "HYDRA TERMINAL", 0xFFEAF2FA, TERMINAL_UI_SCALE);
     
     bool shell_alive = true;
     while (shell_alive)
@@ -352,6 +369,7 @@ int main(int argc, char **argv)
     }
 
     free(font_data);
+    free_image(&logo);
     canvas_free(context);
 
     shell_close(&shell);

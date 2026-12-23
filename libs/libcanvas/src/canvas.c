@@ -423,30 +423,48 @@ static uint32_t font_glyph(const canvas_font_t *font, uint32_t cp)
 uint32_t canvas_draw_character(const canvas_font_t *font, int x, int y, uint32_t codepoint,
                                uint32_t color, uint32_t scale)
 {
+    return canvas_draw_character_scaled(font, x, y, codepoint, color, (float)scale);
+}
+
+uint32_t canvas_draw_character_scaled(const canvas_font_t *font, int x, int y, uint32_t codepoint,
+                                      uint32_t color, float scale)
+{
     if (!font || !font->glyphs || !font->width || !font->height || !font->glyph_size) return 0;
-    if (!scale) scale = 1;
-    if (scale > 16) scale = 16;
+    if (!(scale > 0.0f)) scale = 1.0f;
+    if (scale > 16.0f) scale = 16.0f;
 
     uint32_t index = font_glyph(font, codepoint);
     if (index >= font->glyph_count) index = 0;
     const uint8_t *glyph = font->glyphs + (size_t)index * font->glyph_size;
     size_t row_bytes = ((size_t)font->width + 7) / 8;
-    for (uint32_t gy = 0; gy < font->height; gy++)
-        for (uint32_t gx = 0; gx < font->width; gx++)
+    uint32_t out_width = (uint32_t)((float)font->width * scale + 0.999f);
+    uint32_t out_height = (uint32_t)((float)font->height * scale + 0.999f);
+    for (uint32_t dy = 0; dy < out_height; dy++)
+        for (uint32_t dx = 0; dx < out_width; dx++)
+        {
+            uint32_t gx = (uint32_t)((float)dx / scale);
+            uint32_t gy = (uint32_t)((float)dy / scale);
+            if (gx >= font->width) gx = font->width - 1;
+            if (gy >= font->height) gy = font->height - 1;
             if (glyph[(size_t)gy * row_bytes + gx / 8] & (0x80 >> (gx & 7)))
-                fill_rect_signed((int64_t)x + (int64_t)gx * scale,
-                                 (int64_t)y + (int64_t)gy * scale, scale, scale, color);
-    return font->width * scale;
+                fill_rect_signed((int64_t)x + dx, (int64_t)y + dy, 1, 1, color);
+        }
+    return out_width;
 }
 
 uint32_t canvas_draw_text(const canvas_font_t *font, int x, int y, const char *text, uint32_t color, uint32_t scale)
 {
+    return canvas_draw_text_scaled(font, x, y, text, color, (float)scale);
+}
+
+uint32_t canvas_draw_text_scaled(const canvas_font_t *font, int x, int y, const char *text, uint32_t color, float scale)
+{
     if (!font || !font->glyphs || !text || !font->width || !font->height) return 0;
-    if (!scale) scale = 1;
-    if (scale > 16) scale = 16;
+    if (!(scale > 0.0f)) scale = 1.0f;
+    if (scale > 16.0f) scale = 16.0f;
     int64_t cursor_x = x, line_start_x = x, cursor_y = y, max_advance = 0;
-    int64_t glyph_advance = (int64_t)font->width * scale;
-    int64_t line_advance = (int64_t)font->height * scale;
+    int64_t glyph_advance = (int64_t)((float)font->width * scale + 0.999f);
+    int64_t line_advance = (int64_t)((float)font->height * scale + 0.999f);
     const uint8_t *p = (const uint8_t *)text, *end = p + strlen(text);
     while (p < end)
     {
@@ -460,7 +478,7 @@ uint32_t canvas_draw_text(const canvas_font_t *font, int x, int y, const char *t
         }
         if (cp == '\r') continue;
         if (cp == '\t') { cursor_x += glyph_advance * 4; continue; }
-        canvas_draw_character(font, (int)cursor_x, (int)cursor_y, cp, color, scale);
+        canvas_draw_character_scaled(font, (int)cursor_x, (int)cursor_y, cp, color, scale);
         cursor_x += glyph_advance;
     }
     if (cursor_x - line_start_x > max_advance) max_advance = cursor_x - line_start_x;
