@@ -64,6 +64,12 @@ for app_dir in "$REPO_DIR"/apps/*; do
     [[ -d "$app_dir" ]] || continue
     app="$(basename -- "$app_dir")"
     printf '==> Building app %s\n' "$app"
+    if [[ "$app" == "cmdutils" ]]; then
+        make -C "$app_dir" all "ROOT=$STAGE_DIR"
+        cp "$app_dir/build/echo" "$STAGE_DIR/bin/echo"
+        cp "$app_dir/build/ls" "$STAGE_DIR/bin/ls"
+        continue
+    fi
     make -C "$app_dir" "build/${app}" "ROOT=$STAGE_DIR"
     cp "$app_dir/build/${app}" "$STAGE_DIR/bin/${app}"
     if [[ -d "$app_dir/resources" ]]; then

@@ -1,5 +1,6 @@
 #include "argp.h"
 #include "hashtable.h"
+#include "ansi.h"
 
 #include <string.h>
 #include <ctype.h>
@@ -92,8 +93,44 @@ static void read_argument(argument_t *arg, const char *param)
     }
 }
 
+void print_help_message(int argc, const char **argv, argument_record_t *record)
+{
+    (void)argc;
+
+    ASSERT(argv);
+    ASSERT(record);
+
+    printf("Usage: %s [options] [arguments]\n", argv[0]);
+    printf("\nOptions:\n");
+    for (size_t i = 0; i < array_size(record->args); i++)
+    {
+        argument_t *arg = &record->args[i];
+        char option[128];
+        size_t used = 0;
+
+        if (arg->_short != 0x00)
+            used += (size_t)snprintf(option + used, sizeof(option) - used, "-%c", arg->_short);
+        if (arg->_long != NULL)
+            used += (size_t)snprintf(option + used, sizeof(option) - used,
+                                     "%s--%s", used ? ", " : "", arg->_long);
+
+        if (arg->type == ARGTYPE_INT64)
+            used += (size_t)snprintf(option + used, sizeof(option) - used, " <number>");
+        else if (arg->type == ARGTYPE_STRING)
+            used += (size_t)snprintf(option + used, sizeof(option) - used, " <value>");
+
+        printf("  %-28s %s\n", option,
+               arg->description ? arg->description : "");
+    }
+
+    printf("  %-28s %s\n", "--help", "show this help message");
+
+    exit(EXIT_SUCCESS);
+}
+
 int parse_arguments(int argc, const char **argv, argument_record_t *record, array_t(const char *) *remaining)
 {
+    ASSERT(argv);
     ASSERT(record);
     ASSERT(record->args);
     ASSERT(remaining);
@@ -126,7 +163,7 @@ int parse_arguments(int argc, const char **argv, argument_record_t *record, arra
     argument_t *current_arg = NULL;
     bool errors_reported = false;
 
-    for (int i = 0; i < argc; i++)
+    for (int i = 1; i < argc; i++)
     {
         if (argv[i][0] == '-')
         {
@@ -138,7 +175,7 @@ int parse_arguments(int argc, const char **argv, argument_record_t *record, arra
             if (current_arg != NULL)
             {
                 ASSERT(i > 0);
-                fprintf(stderr, "argument '%s' expected parameter\n", argv[i-1]);
+                fprintf(stderr, ANSI_RED "argument '%s' expected parameter\n" ANSI_RESET, argv[i-1]);
                 current_arg = NULL;
                 errors_reported = true;
             }
@@ -146,7 +183,7 @@ int parse_arguments(int argc, const char **argv, argument_record_t *record, arra
             const char *key = &argv[i][1];
             if (strlen(key) <= 0)
             {
-                fprintf(stderr, "expected argument after '-'\n");
+                fprintf(stderr, ANSI_RED "expected argument after '-'\n" ANSI_RESET);
                 current_arg = NULL;
                 errors_reported = true;
                 continue;
@@ -156,7 +193,7 @@ int parse_arguments(int argc, const char **argv, argument_record_t *record, arra
             {
                 if (!isalpha(key[0]))
                 {
-                    fprintf(stderr, "short hand argument is not an alphabetical character\n");
+                    fprintf(stderr, ANSI_RED "short hand argument is not an alphabetical character\n" ANSI_RESET);
                     current_arg = NULL;
                     errors_reported = true;
                     continue;
@@ -165,7 +202,7 @@ int parse_arguments(int argc, const char **argv, argument_record_t *record, arra
                 current_arg = ht_get(&short_ht, (uint64_t)key[0]);
                 if (!current_arg)
                 {
-                    fprintf(stderr, "argument '%s' not recognized\n", argv[i]);
+                    fprintf(stderr, ANSI_RED "argument '%s' not recognized\n" ANSI_RESET, argv[i]);
                     current_arg = NULL;
                     errors_reported = true;
                     continue;
@@ -182,7 +219,7 @@ int parse_arguments(int argc, const char **argv, argument_record_t *record, arra
 
             if (key[0] != '-')
             {
-                fprintf(stderr, "expected '--' prefix for long argument names\n");
+                fprintf(stderr, ANSI_RED "expected '--' prefix for long argument names\n" ANSI_RESET);
                 current_arg = NULL;
                 errors_reported = true;
                 continue;
@@ -190,10 +227,16 @@ int parse_arguments(int argc, const char **argv, argument_record_t *record, arra
 
             key++;
 
+            if (strcmp(key, "help") == 0)
+            {
+                print_help_message(argc, argv, record);
+                continue;
+            }
+
             current_arg = ht_get(&long_ht, key);
             if (!current_arg)
             {
-                fprintf(stderr, "argument '%s' not recognized\n", argv[i]);
+                fprintf(stderr, ANSI_RED "argument '%s' not recognized\n" ANSI_RESET, argv[i]);
                 current_arg = NULL;
                 errors_reported = true;
                 continue;
@@ -223,7 +266,7 @@ param:
     {
         ASSERT(argc >= 1);
     
-        fprintf(stderr, "argument '%s' expected parameter\n", argv[argc-1]);
+        fprintf(stderr, ANSI_RED "argument '%s' expected parameter\n" ANSI_RESET, argv[argc-1]);
         current_arg = NULL;
         errors_reported = true;
     }

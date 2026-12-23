@@ -238,6 +238,8 @@ def main() -> int:
         ("bin", "sysinit", args.stage / "bin/sysinit"),
         ("bin", "shell", args.stage / "bin/shell"),
         ("bin", "terminal", args.stage / "bin/terminal"),
+        ("bin", "echo", args.stage / "bin/echo"),
+        ("bin", "ls", args.stage / "bin/ls"),
         ("resources", "logo.png", args.stage / "resources/logo.png"),
         ("resources", "zap-light32.psf", args.stage / "resources/zap-light32.psf"),
     ]
